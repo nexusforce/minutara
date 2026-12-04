@@ -48,10 +48,23 @@ to `main`, and each build is tested on Windows before it's published.
 - Your settings, notes and recordings live next to Minutara.exe, in plain
   folders (`notes`, `transcripts`, `recordings`).
 
-**Updating (or going back a version).** Quit Minutara, delete `Minutara.exe`,
-`minutara-cli.exe` and the `_internal` folder, then extract the zip of the
-version you want into the folder that *contains* your Minutara folder. Your
-data folders and `config.json` aren't in the zip, so they're never touched.
+**Updating, and going back.** Settings → About → **Check for updates** shows
+what's new in the latest release and installs it: Minutara downloads it from
+the Releases page, checks it against the SHA-256 checksum GitHub publishes,
+closes, swaps its program files and reopens by itself (a small helper script,
+`updates\apply.cmd`, does the swap, because Windows won't let a running program
+replace itself). If an update misbehaves, **Undo last update** puts the previous
+version back instantly (it's kept in `updates\previous`, no download needed),
+and **Other versions** installs any earlier release. It only ever replaces the
+program files (`Minutara.exe`, `minutara-cli.exe`, `_internal`…); your notes,
+recordings, transcripts, settings and speech model aren't touched. Minutara
+looks for new versions once a day (a notice appears in the sidebar); turn that
+off under **Check for updates automatically**. It won't update while recording
+or transcribing.
+
+By hand works too: quit Minutara, delete `Minutara.exe`, `minutara-cli.exe`
+and the `_internal` folder, then extract the zip of the version you want into
+the folder that *contains* your Minutara folder.
 
 **Coming from "Scribe"** (this app's earlier name, up to 1.0.21): rename your
 `Scribe` folder to `Minutara`, delete `Scribe.exe`, `scribe-cli.exe` and
@@ -439,7 +452,7 @@ Marked `UNVERIFIED` in the source, in honesty rather than confidence:
 
 ## Privacy: what leaves your computer
 
-Nothing, by default. Each of these sends data only once you switch it on:
+Nothing about you or your meetings, by default. Each of these sends data only once you switch it on (the update check, which is on, only asks GitHub which versions exist):
 
 | Setting | What's sent, and where |
 |---|---|
@@ -447,6 +460,7 @@ Nothing, by default. Each of these sends data only once you switch it on:
 | AI notes & Ask (Claude, OpenAI, Gemini, compatible) | Transcripts and your notes, to that provider. Ollama runs locally |
 | Backup | Your meetings, to the folder you pick; your cloud drive's app uploads it |
 | Granola import | Your Granola sign-in, to Granola, to read your own meetings |
+| Update check (on by default; Settings → About) | A request to GitHub for the list of Minutara releases, once a day. Nothing about you or your meetings |
 | Pocket cloud | Recordings, to Pocket |
 
 The phone remote is served from your PC on your own network, behind a token.

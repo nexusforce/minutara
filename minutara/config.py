@@ -170,6 +170,10 @@ class Config:
     backup_dir: str = ""               # a folder to keep a copy in (e.g. Google Drive); "" = off
     backup_audio: bool = False         # include the recordings (large)
 
+    # --- Updates ---
+    update_check: bool = True          # look for new releases on GitHub once a day
+    update_repo: str = "nexusforce/minutara"   # where the releases are (for forks)
+
     # --- USB ingest ---
     usb_volume_label: str = "POCKET"
     usb_record_dir: str = "RECORD"
@@ -215,7 +219,7 @@ FLAT_KEYS = (
     "pocket_api_key", "pocket_base_url", "whisper_model", "whisper_device",
     "me_label", "them_label", "vocabulary", "remove_echo", "mic_device", "speaker_device", "auto_transcribe",
     "live_transcribe", "meeting_detect", "meeting_apps", "meeting_titles", "meeting_browsers", "floating_recorder", "widget_pos",
-    "auto_export", "export_format", "backup_dir", "backup_audio",
+    "auto_export", "export_format", "backup_dir", "backup_audio", "update_check", "update_repo",
     "usb_volume_label", "usb_record_dir",
     "delete_from_device", "server_port", "server_token",
 )

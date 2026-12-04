@@ -27,7 +27,7 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from . import ai, backup, export, granola, notes, stt
+from . import ai, backup, export, granola, notes, stt, updater
 from . import config as config_mod
 from .config import AI_DEFAULTS, APP_ROOT, GRANOLA_DEFAULTS, STT_DEFAULTS, Config
 from .log import LOG_PATH, get
@@ -372,7 +372,7 @@ EDITABLE_KEYS = (
     "me_label", "them_label", "vocabulary", "remove_echo", "mic_device", "speaker_device", "auto_transcribe",
     "live_transcribe",
     "meeting_detect", "meeting_apps", "meeting_titles", "meeting_browsers", "floating_recorder",
-    "auto_export", "export_format", "backup_audio",
+    "auto_export", "export_format", "backup_audio", "update_check",
     "delete_from_device", "pocket_base_url", "usb_volume_label", "usb_record_dir",
 )
 
@@ -430,6 +430,8 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
     bk = backup.Backup(cfg, skip=lambda: rec.note_id if rec.state in LIVE_STATES else "")
     bk.start()
     backup.current = bk
+    up = updater.Updater(cfg, busy=busy, quit_app=_shutdown)
+    up.start()
     app.config["MINUTARA"] = {"rec": rec, "busy": busy, "activity": activity,
                             "watcher": watcher, "widget": widget}
 
@@ -473,6 +475,10 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
         s["stt"] = {"provider": stt.provider(cfg), "label": stt.describe(cfg),
                     "cloud": stt.provider(cfg) in stt.CLOUD}
         s["version"] = VERSION
+        new = up.newer()
+        res = up.last_result
+        s["update"] = {"available": new["version"] if new else "", "job": up.job["state"],
+                       "result": res if res and not res.get("shown") else None}
         return jsonify(s)
 
     @app.post("/api/start")
@@ -716,6 +722,39 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
             log.exception("transcription test failed")
             return fail(500, f"The test failed: {e}")
 
+    # --- updates -------------------------------------------------------------
+
+    @app.get("/api/update")
+    def update_status():
+        return jsonify(up.status())
+
+    @app.post("/api/update/check")
+    def update_check():
+        return jsonify(up.check(force=True))
+
+    def _update_call(fn, *args):
+        try:
+            return jsonify({"ok": True, **fn(*args)})
+        except updater.UpdateError as e:
+            return fail(409, str(e))
+        except Exception as e:
+            log.exception("update failed")
+            return fail(500, f"The update failed: {e}")
+
+    @app.post("/api/update/install")
+    def update_install():
+        version = str((request.get_json(silent=True) or {}).get("version") or "")
+        return _update_call(up.install, version)
+
+    @app.post("/api/update/undo")
+    def update_undo():
+        return _update_call(up.undo)
+
+    @app.post("/api/update/seen")
+    def update_seen():
+        up.mark_result_shown()
+        return jsonify({"ok": True})
+
     @app.get("/api/backup")
     def backup_status():
         return jsonify({**bk.status(), "suggestions": backup.suggestions()})
@@ -780,6 +819,7 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
             "auto_export": cfg.auto_export,
             "export_format": cfg.export_format,
             "export_dir": str(cfg.export_dir),
+            "update_check": cfg.update_check,
             "backup_dir": cfg.backup_dir,
             "backup_audio": cfg.backup_audio,
             "auto_transcribe": cfg.auto_transcribe,

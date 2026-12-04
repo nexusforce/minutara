@@ -77,6 +77,9 @@ jobs:
           7z x Minutara-windows.zip -osmoke | Select-Object -Last 2
           Set-Location smoke\Minutara
 
+          # Point update checks at the local test feed used further down.
+          $env:MINUTARA_UPDATE_API = "http://127.0.0.1:8899"
+
           # Mark every file as downloaded from the internet, as Windows does
           # when a downloaded zip is extracted without "Unblock" first.
           Get-ChildItem -Recurse -File | ForEach-Object {
@@ -208,6 +211,51 @@ jobs:
           Get-Content minutara.log | Select-String "floating window" | Select-Object -Last 12
           if (-not $visible -or $fw.page_mode -ne "recording") { throw "the floating recorder didn't appear" }
 
+          # Updates: "update" to a test release (this same build, served from a
+          # local copy of GitHub's releases feed), check Minutara restarted on it
+          # with the old version kept, then undo and check it restarted again.
+          $feed = Join-Path $env:RUNNER_TEMP "feed"
+          New-Item -ItemType Directory -Force (Join-Path $feed "repos\nexusforce\minutara") | Out-Null
+          Copy-Item ..\..\Minutara-windows.zip $feed
+          $zip = Get-Item (Join-Path $feed "Minutara-windows.zip")
+          $sha = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
+          $rel = @(@{ tag_name = "v9.9.9"; name = "Minutara 9.9.9"; draft = $false; prerelease = $false
+                      published_at = "2026-12-01T00:00:00Z"; body = "## What's Changed`n* Test release"
+                      html_url = "http://127.0.0.1:8899/"
+                      assets = @(@{ name = "Minutara-windows.zip"; size = $zip.Length; digest = "sha256:$sha"
+                                    browser_download_url = "http://127.0.0.1:8899/Minutara-windows.zip" }) })
+          ConvertTo-Json -InputObject $rel -Depth 6 | Set-Content (Join-Path $feed "repos\nexusforce\minutara\releases") -Encoding utf8
+          $srv = Start-Process python -ArgumentList "-m", "http.server", "8899", "--bind", "127.0.0.1", "--directory", $feed -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          $u = Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/update/check?token=$token"
+          Write-Host "update check: available=$($u.available) can_install=$($u.can_install) error=$($u.error)"
+          if ($u.available -ne "9.9.9" -or -not $u.can_install) { throw "the update check didn't offer the test release" }
+          function Wait-Restart($oldPid, $what) {
+            $deadline = (Get-Date).AddSeconds(180)
+            do {
+              Start-Sleep -Seconds 2
+              try { $s = Invoke-RestMethod "http://127.0.0.1:$port/api/update?token=$token" -TimeoutSec 5 } catch { $s = $null }
+            } while ((Get-Date) -lt $deadline -and -not ($s -and $s.pid -ne $oldPid))
+            Get-Content updates\update.log -ErrorAction SilentlyContinue | Select-Object -Last 15
+            if (-not $s -or $s.pid -eq $oldPid) { throw "${what}: Minutara didn't restart" }
+            Write-Host "${what}: restarted as pid $($s.pid); result $($s.last_result | ConvertTo-Json -Compress)"
+            if (-not $s.last_result.ok) { throw "${what} failed: $($s.last_result.reason)" }
+            return $s
+          }
+          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/update/install?token=$token" -ContentType "application/json" -Body '{"version":"9.9.9"}' | Out-Null
+          $s = Wait-Restart $u.pid "update"
+          if (-not (Test-Path updates\previous\Minutara.exe)) { throw "the previous version wasn't kept" }
+          if (-not $s.previous) { throw "Undo isn't offered after the update" }
+          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/update/undo?token=$token" | Out-Null
+          $s = Wait-Restart $s.pid "undo"
+          if ($s.last_result.action -ne "undo") { throw "the undo wasn't recorded" }
+          if (-not (Test-Path updates\previous\Minutara.exe)) { throw "after undo, the update isn't kept to redo" }
+          Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
+          $win = Get-Process -Id $s.pid
+          $deadline = (Get-Date).AddSeconds(45)
+          while ((Get-Date) -lt $deadline -and $win.MainWindowTitle -ne "Minutara") { Start-Sleep -Seconds 2; $win.Refresh() }
+          Write-Host "after the updates, window title: '$($win.MainWindowTitle)'"
+
           # Closing the main window quits Minutara (the hidden floating window
           # mustn't keep it running).
           $win.CloseMainWindow() | Out-Null
@@ -230,4 +278,4 @@ jobs:
         run: |
           $version = "1.0.${{ github.run_number }}"
           gh release create "v$version" Minutara-windows.zip `
-            --title "Minutara $version" --notes-file build\release-notes.md --latest
+            --title "Minutara $version" --notes-file build\release-notes.md --generate-notes --latest

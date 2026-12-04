@@ -7,7 +7,7 @@
 
 The first time, Windows may say "Windows protected your PC" because the app isn't code-signed. Click **More info → Run anyway**. Windows Firewall will also ask once: allow it on **Private** networks, so your phone can reach the remote.
 
-Your settings, notes and recordings are stored next to Minutara.exe, and a readable copy of every meeting is kept in its `Meeting notes` folder. To update (or go back a version): quit Minutara, delete `Minutara.exe`, `minutara-cli.exe` and the `_internal` folder, then extract the zip into the folder that contains your Minutara folder. Your data stays.
+Your settings, notes and recordings are stored next to Minutara.exe, and a readable copy of every meeting is kept in its `Meeting notes` folder. **Does your Minutara have “Check for updates” in Settings → About?** Then update from inside the app: Settings → About → Check for updates (and Undo last update if something's wrong). Otherwise, to update by hand: quit Minutara, delete `Minutara.exe`, `minutara-cli.exe` and the `_internal` folder, then extract the zip into the folder that contains your Minutara folder. Your data stays.
 
 **Coming from Scribe** (this app's earlier name, up to 1.0.21): rename your `Scribe` folder to `Minutara`, delete `Scribe.exe`, `scribe-cli.exe` and `_internal` inside it, then extract this zip next to it. Your meetings and settings carry over; re-pin Minutara.exe to the taskbar.
 

@@ -38,3 +38,6 @@ tests/shots/
 # Logs and icons from before the rename
 scribe.log*
 build/*.ico
+
+# Downloaded updates and the previous version kept for Undo
+updates/

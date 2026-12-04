@@ -398,6 +398,23 @@ body[data-rec="paused"] .bars i, body[data-rec="saving"] .bars i { animation: no
 #b-status.err, #b-msg.err { color: var(--err); }
 #b-status.ok { color: var(--accent); }
 .t-live { font-size: 12px; color: var(--dim); margin: 0 0 14px; }
+.upd-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+.upd-head .version { margin-left: 6px; }
+.upd-new { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--edge); border-radius: 12px; }
+.upd-notes { font-size: 13px; margin: 8px 0 4px; max-height: 220px; overflow: auto; }
+.upd-notes:empty { display: none; }
+.upd-job { margin-top: 12px; }
+.upd-job .bar { max-width: none; }
+.upd-more { justify-content: flex-start; margin-top: 10px; }
+.upd-more:not(:has(:not([hidden]))) { display: none; }
+#u-msg.err { color: var(--err); }
+#u-msg.ok { color: var(--accent); }
+.upd-pill { display: flex; align-items: center; gap: 8px; margin: 8px 10px 0; padding: 7px 10px; border-radius: 10px;
+  font-size: 12.5px; color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); text-decoration: none; }
+.upd-pill:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.upd-pill[hidden] { display: none; }
+.upd-pill i { display: grid; }
+.upd-pill svg { width: 15px; height: 15px; }
 .version { font: 600 13px var(--mono); color: var(--dim); white-space: nowrap; }
 .credit { margin: 28px 0 8px; text-align: center; font-size: 12px; color: var(--faint); letter-spacing: .02em; }
 .part-tools { display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 8px; }
