@@ -43,6 +43,9 @@ def _keep_playwright_browsers() -> None:
 
 def make_app_root(prefix="minutara-test-"):
     _keep_playwright_browsers()
+    # The app's daily update check must never reach the real GitHub from tests.
+    import os
+    os.environ.setdefault("MINUTARA_UPDATE_API", "http://127.0.0.1:9")
     tmp = Path(tempfile.mkdtemp(prefix=prefix))
     shutil.copytree(REPO / "minutara", tmp / "minutara")
     sys.path.insert(0, str(tmp))

@@ -236,6 +236,17 @@ async function poll() {
     s.version && `Minutara ${s.version}`].filter(Boolean).join("\n");
   cloud.classList.toggle("cloud", !!sends);
   $$(".askbox").forEach(f => { f.hidden = !S.ai.enabled; });
+  const upd = s.update || {};
+  const pill = $("#upd-pill");
+  pill.hidden = !upd.available;
+  if (upd.available) pill.lastChild.textContent = `Update available: ${upd.available}`;
+  if (upd.result && !S.updToast) {
+    S.updToast = true;
+    const r = upd.result;
+    toast(r.ok ? (r.action === "undo" ? `Went back to Minutara ${r.version}.` : `Updated to Minutara ${r.version}.`)
+      : `The update to ${r.version} didn't finish. You're still on ${s.version}. See Settings → About.`);
+    if (S.route.view !== "settings") send("POST", "/api/update/seen");
+  }
   renderNow();
   renderMeetCard(s);
   if (S.route.view === "note") renderDock();
@@ -957,11 +968,11 @@ async function loadSettings() {
   renderAI();
   renderSTT();
   renderGranola();
-  $("#s-version").textContent = c.version === "dev" ? "dev (from source)" : c.version || "";
   $("#s-credit-version").textContent = c.version && c.version !== "dev" ? c.version : "";
   loadDevices(c.mic_device, c.speaker_device);
   fillExportFolders();
   loadBackup(true);
+  loadUpdates();
   pollSettings();
 }
 
@@ -982,6 +993,105 @@ $("#x-export").onclick = () => {
   download(`/api/export?${q}`);
   toast($("#x-audio").checked ? "Exporting… recordings make this take a while." : "Exporting…");
 };
+// --- updates ------------------------------------------------------------------
+const UPD_ACTIVE = ["downloading", "checking", "installing"];
+const mb = n => `${Math.round((n || 0) / 1e6)} MB`;
+function whenText(iso) {
+  const d = dayLabel(new Date(iso));
+  return `${d === "Today" || d === "Yesterday" ? d.toLowerCase() : `on ${d}`} at ` +
+    new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+async function loadUpdates() {
+  let u;
+  try { u = await getJSON("/api/update"); } catch { return; }
+  S.update = u;
+  renderUpdates(u);
+}
+function renderUpdates(u) {
+  S.update = u;
+  $("#s-version").textContent = u.current === "dev" ? "dev (from source)" : u.current;
+  const msg = $("#u-msg"), job = u.job || {}, res = u.last_result || {};
+  msg.className = "";
+  if (job.state === "failed") { msg.textContent = job.message; msg.className = "err"; }
+  else if (res.version && !res.shown) {
+    msg.textContent = res.ok
+      ? (res.action === "undo" ? `Went back to ${res.version}.` : `Updated to ${res.version}.`)
+      : `The ${res.action === "undo" ? "undo" : "update"} to ${res.version} didn't finish (${res.reason || "see the log"}). Nothing changed: you're on ${u.current}.`;
+    msg.className = res.ok ? "ok" : "err";
+    send("POST", "/api/update/seen");
+  } else if (u.error) { msg.textContent = u.error; msg.className = "err"; }
+  else if (u.available) msg.textContent = `A newer version is available.`;
+  else if (u.checked_at) msg.textContent = `You're on the latest version (checked ${whenText(u.checked_at)}).`;
+  else msg.textContent = "Updates come from Minutara's releases page on GitHub.";
+  if (!u.can_install && !msg.classList.contains("err")) msg.textContent += " " + u.reason;
+
+  const latest = u.latest;
+  $("#u-new").hidden = !latest;
+  if (latest) {
+    $("#u-new-title").textContent = `Minutara ${latest.version} is available`;
+    $("#u-new-sub").textContent = `Released ${dayLabel(new Date(latest.published))} · ${mb(latest.size)} download. ` +
+      "Minutara closes, updates and reopens by itself; your meetings and settings stay as they are.";
+    $("#u-notes").innerHTML = latest.notes ? md(latest.notes) : "";
+    $("#u-install").lastChild.textContent = `Install ${latest.version}`;
+    $("#u-install").disabled = !u.can_install || UPD_ACTIVE.includes(job.state);
+  }
+  const active = UPD_ACTIVE.includes(job.state);
+  $("#u-job").hidden = !active;
+  if (active) {
+    $("#u-job-text").textContent = job.state === "downloading"
+      ? `Downloading ${job.version}… ${mb(job.done)} of ${mb(job.total)}`
+      : job.state === "checking" ? `Checking the download…`
+      : `Installing ${job.version}. Minutara will close and reopen in a few seconds.`;
+    $("#u-bar").style.width = job.state === "downloading" && job.total
+      ? `${Math.min(100, 100 * job.done / job.total)}%` : "100%";
+  }
+  $("#u-undo").hidden = !u.previous || !u.can_install;
+  if (u.previous) $("#u-undo").lastChild.textContent = `Undo last update (back to ${u.previous})`;
+  const others = (u.releases || []).filter(r => r.version !== u.current);
+  const sel = $("#u-other"), keep = sel.value;
+  sel.innerHTML = `<option value="">Other versions…</option>` + others.map(r =>
+    `<option value="${esc(r.version)}">${esc(r.version)} · ${esc(dayLabel(new Date(r.published)))}</option>`).join("");
+  sel.value = others.some(r => r.version === keep) ? keep : "";
+  sel.hidden = $("#u-other-go").hidden = !u.can_install || !others.length;
+  $("#u-other-go").disabled = !sel.value || active;
+  $("#u-check").disabled = active;
+  if (active) setTimeout(loadUpdates, 1000);
+}
+async function installVersion(version, older) {
+  const q = older
+    ? `Go back to Minutara ${version}? Minutara will close, install it and reopen. Your meetings and settings stay as they are.`
+    : `Install Minutara ${version}? Minutara will close, update and reopen by itself. Your meetings and settings stay as they are.`;
+  if (!confirm(q)) return;
+  const r = await send("POST", "/api/update/install", { version });
+  if (!r.ok) { toast(r.message || "Couldn't start the update."); return; }
+  renderUpdates(r);
+}
+$("#upd-pill").addEventListener("click", () => {
+  setTimeout(() => { const el = $("#upd"); if (el) el.scrollIntoView({ block: "center", behavior: "smooth" }); }, 500);
+});
+$("#u-check").onclick = async () => {
+  $("#u-check").disabled = true; $("#u-msg").textContent = "Checking GitHub…"; $("#u-msg").className = "";
+  const r = await send("POST", "/api/update/check");
+  $("#u-check").disabled = false;
+  renderUpdates(r);
+  poll();
+};
+$("#u-install").onclick = () => S.update && S.update.latest && installVersion(S.update.latest.version, false);
+$("#u-other").onchange = () => { $("#u-other-go").disabled = !$("#u-other").value; };
+$("#u-other-go").onclick = () => {
+  const v = $("#u-other").value;
+  if (!v) return;
+  const cur = (S.update.current.match(/\d+/g) || []).map(Number), to = v.split(".").map(Number);
+  const older = cur.length && (to[0] - cur[0] || to[1] - cur[1] || to[2] - cur[2]) < 0;
+  installVersion(v, older);
+};
+$("#u-undo").onclick = async () => {
+  if (!confirm(`Go back to Minutara ${S.update.previous}? Minutara will close, switch back and reopen. Your meetings and settings stay as they are.`)) return;
+  const r = await send("POST", "/api/update/undo");
+  if (!r.ok) { toast(r.message || "Couldn't undo the update."); return; }
+  renderUpdates(r);
+};
+
 // --- backup -------------------------------------------------------------------
 async function loadBackup(fill = false) {
   let b;

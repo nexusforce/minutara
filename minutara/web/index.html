@@ -57,6 +57,7 @@
         <span class="ws-mark">M</span>
         <span class="ws-text"><b>Minutara</b><small id="cloud-state">Local only</small></span>
       </div>
+      <a class="upd-pill" id="upd-pill" href="#/settings" hidden><i data-i="download"></i><span></span></a>
     </div>
   </aside>
   <div class="scrim" id="scrim"></div>
@@ -505,9 +506,29 @@
             <div class="stext"><b>Quit Minutara</b><small>Stops the background engine. A recording in progress would be lost.</small></div>
             <button class="btn warn" id="s-quit"><i data-i="power"></i>Quit</button>
           </div>
+          <div class="srow col" id="upd">
+            <div class="upd-head">
+              <div class="stext"><b>Version <span class="version" id="s-version"></span></b><small id="u-msg">Updates come from Minutara's releases page on GitHub.</small></div>
+              <button class="btn" id="u-check"><i data-i="refresh"></i>Check for updates</button>
+            </div>
+            <div class="upd-new" id="u-new" hidden>
+              <div class="stext"><b id="u-new-title"></b><small id="u-new-sub"></small></div>
+              <div class="md upd-notes" id="u-notes"></div>
+              <div class="btns export-dir"><button class="btn primary" id="u-install"><i data-i="download"></i>Install</button></div>
+            </div>
+            <div class="upd-job" id="u-job" hidden>
+              <small id="u-job-text"></small>
+              <div class="bar"><span id="u-bar"></span></div>
+            </div>
+            <div class="btns upd-more">
+              <button class="btn" id="u-undo" hidden><i data-i="back"></i>Undo last update</button>
+              <select class="sel" id="u-other" aria-label="Other versions" hidden></select>
+              <button class="btn ghost" id="u-other-go" hidden>Install this version</button>
+            </div>
+          </div>
           <div class="srow">
-            <div class="stext"><b>Version</b><small>Shown in the log and by minutara-cli doctor too. Release builds are numbered 1.0.N.</small></div>
-            <span class="version" id="s-version"></span>
+            <div class="stext"><b>Check for updates automatically</b><small>Once a day, Minutara asks GitHub which versions exist. Nothing about you or your meetings is sent. Installing is always up to you.</small></div>
+            <label class="switch"><input type="checkbox" data-key="update_check" aria-label="Check for updates automatically"><span></span></label>
           </div>
           <div class="srow meta" id="s-root"></div>
         </div>
