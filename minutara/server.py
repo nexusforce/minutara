@@ -704,6 +704,10 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
     @app.post("/api/export/open-folder")
     def export_open_folder():
         cfg.export_dir.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "darwin":
+            import subprocess
+            subprocess.run(["open", str(cfg.export_dir)], check=False)   # Finder
+            return jsonify({"ok": True})
         if sys.platform != "win32":
             return fail(400, f"The folder is {cfg.export_dir}.")
         os.startfile(str(cfg.export_dir))   # noqa: S606 — opens Explorer on our own folder
@@ -827,6 +831,7 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
             "stt": config_mod.redacted(cfg.stt),
             "stt_env_keys": {p: bool(stt.api_key(p, {})) for p in stt.ENV_KEYS},
             "version": VERSION,
+            "platform": sys.platform,
             "recordings_dir": str(cfg.recordings_dir),
             "use_pocket_api": cfg.use_pocket_api,
             "push_to_pocket": cfg.push_to_pocket,
@@ -1300,6 +1305,9 @@ def _open_ui(url: str) -> None:
     import subprocess
     import webbrowser
 
+    if sys.platform != "win32":
+        webbrowser.open(url)
+        return
     for edge in (
         os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
         os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
@@ -1413,7 +1421,8 @@ def serve(cfg: Config, open_browser: bool = False) -> None:
             qr.print_ascii(invert=True)
     except Exception:
         pass
-    print("  Windows Firewall will prompt on first run — allow it on Private networks.")
+    if sys.platform == "win32":
+        print("  Windows Firewall will prompt on first run — allow it on Private networks.")
     print("  Quit from the app's settings page (or Ctrl+C here).\n")
 
     if not open_browser:
@@ -1448,9 +1457,10 @@ def serve(cfg: Config, open_browser: bool = False) -> None:
             save_timer["t"] = threading.Timer(1.0, config_mod.save, args=(cfg,))
             save_timer["t"].start()
 
-        ui = window.WidgetUI(widget_url, cfg.widget_pos, on_moved=moved)
-        state["widget"].ui = ui
-        state["widget"].start()
+        if sys.platform != "darwin":   # the floating recorder isn't on the Mac yet
+            ui = window.WidgetUI(widget_url, cfg.widget_pos, on_moved=moved)
+            state["widget"].ui = ui
+            state["widget"].start()
     except Exception:
         log.exception("floating window unavailable")
 

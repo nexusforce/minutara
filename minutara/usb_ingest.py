@@ -29,6 +29,7 @@ import ctypes
 import json
 import shutil
 import string
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,7 @@ from pathlib import Path
 # The device records mp3 (verified on a real RECORD folder). Widen this only
 # if a firmware update changes the container.
 AUDIO_SUFFIXES = {".mp3"}
+VOLUMES = Path("/Volumes")   # where the Mac shows drives
 
 
 @dataclass
@@ -64,6 +66,15 @@ def find_pocket_drive(volume_label: str = "POCKET", record_dir: str = "RECORD") 
     'any drive with a RECORD folder' in case they rename the volume.
     """
     fallback = None
+    if sys.platform == "darwin":   # drives appear under /Volumes, named by their label
+        vols = VOLUMES
+        for v in sorted(vols.iterdir()) if vols.is_dir() else []:
+            records = v / record_dir
+            if v.name.upper() == volume_label.upper() and records.is_dir():
+                return records
+            if records.is_dir() and fallback is None:
+                fallback = records
+        return fallback
     for letter in string.ascii_uppercase:
         root = Path(f"{letter}:/")
         if not root.exists():

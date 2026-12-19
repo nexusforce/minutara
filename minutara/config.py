@@ -32,9 +32,17 @@ from pathlib import Path
 
 
 def _app_root() -> Path:
-    """Folder the app lives in — works frozen (PyInstaller) or as source."""
+    """Where Minutara keeps its data: next to the app on Windows (and when run
+    from source); in ~/Library/Application Support/Minutara for the Mac app,
+    since an app bundle in Applications can't (and shouldn't) be written to,
+    and is replaced whole on every update."""
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
+        exe = Path(sys.executable)
+        if sys.platform == "darwin" and ".app/Contents/MacOS" in str(exe):
+            root = Path.home() / "Library" / "Application Support" / "Minutara"
+            root.mkdir(parents=True, exist_ok=True)
+            return root
+        return exe.parent
     return Path(__file__).resolve().parent.parent
 
 

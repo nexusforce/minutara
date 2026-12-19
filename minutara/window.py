@@ -74,8 +74,16 @@ def unblock() -> int:
 def available() -> tuple[bool, str]:
     """Can a native window open here? (ok, detail) — for `doctor` too."""
     global last_error
+    if sys.platform == "darwin":
+        try:
+            import webview  # noqa: F401
+            from webview.platforms import cocoa  # noqa: F401
+        except Exception as e:
+            last_error = f"window library didn't load: {e.__class__.__name__}: {e}"
+            return False, last_error
+        return True, "WKWebView"
     if sys.platform != "win32":
-        return False, "native window is Windows-only"
+        return False, "native window is Windows and Mac only"
     unblock()
     try:
         import webview  # noqa: F401
@@ -90,7 +98,15 @@ def available() -> tuple[bool, str]:
 
 
 def _background() -> str:
-    """Match Windows' light/dark setting so the window doesn't flash white."""
+    """Match the system's light/dark setting so the window doesn't flash white."""
+    if sys.platform == "darwin":
+        import subprocess
+        try:
+            dark = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"],
+                                  capture_output=True, text=True, timeout=3).stdout.strip() == "Dark"
+        except Exception:
+            dark = False
+        return "#1b1b1d" if dark else "#FFFFFF"
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
@@ -132,16 +148,17 @@ def run(url: str, on_closing=None, widget=None) -> bool:
         # A hidden page gets slowed to one timer tick a minute after a while;
         # the floating window's page is hidden most of the time and must stay
         # current, so turn that off for Minutara's windows.
-        flags = ("--disable-background-timer-throttling --disable-renderer-backgrounding "
-                 "--disable-features=ElasticOverscroll")   # (pywebview's own flag, kept)
-        extra = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
-        if flags not in extra:
-            os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (extra + " " + flags).strip()
+        if sys.platform == "win32":
+            flags = ("--disable-background-timer-throttling --disable-renderer-backgrounding "
+                     "--disable-features=ElasticOverscroll")   # (pywebview's own flag, kept)
+            extra = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+            if flags not in extra:
+                os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (extra + " " + flags).strip()
         log.info("opening the app window")
         # private_mode=False keeps the page's own settings (theme, last view)
-        # between runs, stored next to the app.
-        webview.start(gui="edgechromium", private_mode=False,
-                      storage_path=str(APP_ROOT / "webview_data"))
+        # between runs, stored with Minutara's data.
+        webview.start(gui="edgechromium" if sys.platform == "win32" else "cocoa",
+                      private_mode=False, storage_path=str(APP_ROOT / "webview_data"))
     except Exception:
         log.exception("app window failed")
         if not _shown.is_set():

@@ -1,7 +1,7 @@
-# Builds Minutara.exe on Windows, tests the packaged app, and (on main) publishes
-# Minutara-windows.zip as a GitHub Release. Pull requests get the zip as a
-# downloadable build artifact instead.
-name: Build Windows app
+# Runs the tests, builds Minutara.exe on Windows and Minutara.app on the Mac,
+# tests each packaged app, and (on main) publishes both as a GitHub Release.
+# Pull requests get the builds as downloadable artifacts instead.
+name: Build apps
 
 on:
   push:
@@ -271,11 +271,103 @@ jobs:
           path: Minutara-windows.zip
           retention-days: 14
 
+  # The Mac app (Apple Silicon): built, then tested as a user gets it.
+  build-mac:
+    needs: tests
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller pillow
+
+      - name: Stamp the version
+        run: |
+          v="1.0.${{ github.run_number }}"
+          if [ "${{ github.event_name }}" != "push" ] || [ "${{ github.ref }}" != "refs/heads/main" ]; then v="$v-test"; fi
+          printf 'VERSION = "%s"\n' "$v" > minutara/version.py
+          echo "MINUTARA_VERSION=$v" >> "$GITHUB_ENV"
+          echo "version $v"
+
+      - name: Build Minutara.app
+        run: |
+          python build/make_icon.py
+          python -m PyInstaller build/minutara-mac.spec --noconfirm --clean
+          ditto -c -k --keepParent dist/Minutara.app Minutara-macos.zip
+          ls -la Minutara-macos.zip
+
+      - name: Test the packaged app
+        env:
+          MINUTARA_WHISPER_MODEL: tiny.en
+          MINUTARA_UPDATE_API: http://127.0.0.1:9
+        run: |
+          set -euo pipefail
+          mkdir smoke && ditto -x -k Minutara-macos.zip smoke
+          APP=smoke/Minutara.app/Contents/MacOS/Minutara
+          DATA="$HOME/Library/Application Support/Minutara"
+          codesign --verify --deep smoke/Minutara.app && echo "signature: ok (ad-hoc)"
+          "$APP" doctor --transcribe
+
+          conf() { python -c "import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$DATA/config.json" "$1"; }
+          TOKEN=$(conf server_token)
+          "$APP" serve --port 8790 > serve.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do sleep 1; curl -sf "http://127.0.0.1:8790/" >/dev/null && break; done
+          curl -sf "http://127.0.0.1:8790/api/status?token=$TOKEN" | python -c "import json,sys,os; s=json.load(sys.stdin); assert s['state']=='idle', s; assert s['version']==os.environ['MINUTARA_VERSION'], s['version']; print('status ok', s['version'])"
+          curl -sf "http://127.0.0.1:8790/api/devices?token=$TOKEN" | python -c "import json,sys; d=json.load(sys.stdin); print('devices', d); assert 'No module named' not in str(d.get('error', ''))"
+          curl -sf "http://127.0.0.1:8790/api/config?token=$TOKEN" | python -c "import json,sys; c=json.load(sys.stdin); assert c['platform']=='darwin' and c['app_root'].endswith('Application Support/Minutara'), c['app_root']; print('data in', c['app_root'])"
+          kill $PID 2>/dev/null || true
+          sleep 2
+
+          # Opened as from Finder: the app window opens and serves.
+          PORT=$(conf server_port)
+          open smoke/Minutara.app
+          for i in $(seq 1 60); do sleep 2; curl -sf "http://127.0.0.1:$PORT/api/status?token=$TOKEN" >/dev/null && break; done
+          curl -sf "http://127.0.0.1:$PORT/api/status?token=$TOKEN" >/dev/null || { tail -40 "$DATA/minutara.log"; exit 1; }
+          sleep 5
+          grep -E "opening the app window|native window unavailable|app window failed" "$DATA/minutara.log" | tail -3 || true
+          if grep -qE "native window unavailable|app window failed" "$DATA/minutara.log"; then echo "the app window didn't open"; exit 1; fi
+          curl -sf -X POST "http://127.0.0.1:$PORT/api/quit?token=$TOKEN" >/dev/null || true
+          sleep 3
+          if pgrep -f "Minutara.app/Contents/MacOS/Minutara" >/dev/null; then echo "Quit didn't quit"; exit 1; fi
+          echo "--- minutara.log (tail)"; tail -25 "$DATA/minutara.log"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Minutara-macos
+          path: Minutara-macos.zip
+          retention-days: 14
+
+  # On main: one release with both downloads. A failed Mac build doesn't hold
+  # back the Windows release; it's just left out of that one.
+  release:
+    needs: [build, build-mac]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: Minutara-windows
+      - uses: actions/download-artifact@v4
+        if: needs.build-mac.result == 'success'
+        with:
+          name: Minutara-macos
       - name: Publish release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $version = "1.0.${{ github.run_number }}"
-          gh release create "v$version" Minutara-windows.zip `
-            --title "Minutara $version" --notes-file build\release-notes.md --generate-notes --latest
+          version="1.0.${{ github.run_number }}"
+          files="Minutara-windows.zip"
+          if [ -f Minutara-macos.zip ]; then files="$files Minutara-macos.zip"; fi
+          gh release create "v$version" $files \
+            --title "Minutara $version" --notes-file build/release-notes.md --generate-notes --latest

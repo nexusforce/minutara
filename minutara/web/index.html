@@ -211,7 +211,10 @@
             <div class="stext"><b>Microphone</b><small id="s-loop">Your side of the conversation</small></div>
             <select class="sel wide" id="s-mic" data-key="mic_device"></select>
           </div>
-          <div class="srow">
+          <div class="srow" id="mac-note" hidden>
+            <div class="stext"><b>Their side of calls</b><small>On a Mac, Minutara records your microphone for now; recording the call's own audio comes in the next version. Until then, play the call through your speakers rather than headphones so your microphone hears both sides.</small></div>
+          </div>
+          <div class="srow" id="row-spk">
             <div class="stext"><b>Speakers</b><small id="s-spk-note">Their side: what your computer plays. Pick the device your sound comes out of (speakers, headphones, Bluetooth, monitor).</small></div>
             <select class="sel wide" id="s-spk" data-key="speaker_device"></select>
           </div>
@@ -233,8 +236,8 @@
           </div>
         </div>
 
-        <h2 class="group">Meetings</h2>
-        <div class="card rows">
+        <h2 class="group" id="meet-group">Meetings</h2>
+        <div class="card rows" id="meet-settings">
           <div class="srow">
             <div class="stext"><b>Detect meetings</b><small>When Zoom, Teams or Webex starts using your microphone (the app, or Teams, Meet and Zoom in a web browser), a small pop-up offers to start recording. Works while Minutara is open, even minimized.</small><small id="m-live"></small></div>
             <label class="switch"><input type="checkbox" data-key="meeting_detect"><span></span></label>
@@ -514,7 +517,8 @@
             <div class="upd-new" id="u-new" hidden>
               <div class="stext"><b id="u-new-title"></b><small id="u-new-sub"></small></div>
               <div class="md upd-notes" id="u-notes"></div>
-              <div class="btns export-dir"><button class="btn primary" id="u-install"><i data-i="download"></i>Install</button></div>
+              <div class="btns export-dir"><button class="btn primary" id="u-install"><i data-i="download"></i>Install</button>
+                <a class="btn" id="u-page" target="_blank" rel="noopener" hidden><i data-i="download"></i>Open the download page</a></div>
             </div>
             <div class="upd-job" id="u-job" hidden>
               <small id="u-job-text"></small>
