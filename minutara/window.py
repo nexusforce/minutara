@@ -277,6 +277,24 @@ class WidgetUI:
         except Exception as e:
             log.warning("floating window set-up: %s", e)
         _keep_running(self.win)
+        self._mac_ensure_loaded()
+
+    def _mac_ensure_loaded(self) -> None:
+        """
+        On the Mac, pywebview may leave a window that starts hidden without
+        its page (the web view has no address at all). Load it ourselves.
+        Main thread only.
+        """
+        try:
+            import Foundation
+            from webview.platforms.cocoa import BrowserView
+            view = BrowserView.instances[self.win.uid].webview
+            if view.URL() is None and not view.isLoading():
+                log.info("floating window: loading its page")
+                req = Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(self.url))
+                view.loadRequest_(req)
+        except Exception as e:
+            log.warning("floating window: couldn't load its page: %s", e)
 
     def _moved(self, x, y) -> None:
         if self.visible and self.on_moved:
@@ -394,6 +412,7 @@ class WidgetUI:
                 # pywebview's coordinates: from the top left of the screen.
                 n.setFrame_display_(((sf.origin.x + x, sf.origin.y + sf.size.height - y - h), (w, h)), True)
                 n.orderFrontRegardless()
+                self._mac_ensure_loaded()
                 self.last = f"shown {mode}; visible={bool(n.isVisible())}"
             except Exception as e:
                 self.last = f"show failed: {e.__class__.__name__}: {e}"
