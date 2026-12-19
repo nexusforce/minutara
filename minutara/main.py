@@ -225,8 +225,24 @@ def cmd_doctor(args, cfg) -> None:
         raise RuntimeError(detail)
 
     def meetings_check():
+        if platform.system() == "Darwin":
+            import json
+            import subprocess
+
+            from .capture import _macos_version, system_audio
+            from .meetings import MacMicWatch
+            ok, info = system_audio()
+            if not ok and _macos_version() < (14, 2):
+                return "needs macOS 14.2 or later"
+            if not ok:
+                raise RuntimeError(info)
+            r = subprocess.run([info, "--mic-users"], capture_output=True, text=True, timeout=10)
+            if r.returncode != 0:
+                raise RuntimeError(r.stderr.strip() or f"the helper exited {r.returncode}")
+            users = [MacMicWatch.entry(x) for x in json.loads(r.stdout or "[]")]
+            return f"microphone in use by: {', '.join(users) or 'nothing'}"
         if platform.system() != "Windows":
-            return "skipped (Windows only)"
+            return "skipped (Windows and Mac only)"
         from .meetings import audio_session_users, registry_mic_users, window_titles
 
         def short(us):

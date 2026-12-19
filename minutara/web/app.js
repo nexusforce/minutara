@@ -981,7 +981,13 @@ async function loadSettings() {
   $("#row-spk").hidden = mac;   // the Mac records every app's sound, whichever output it uses
   $("#t-spk").hidden = mac && !sysAudio;
   $("#t-spk").lastChild.textContent = mac ? "Test system audio" : "Test speakers";
-  $("#meet-group").hidden = $("#meet-settings").hidden = mac;
+  // Meeting detection and the floating recorder use the same helper as system audio.
+  $("#meet-group").hidden = $("#meet-settings").hidden = mac && !sysAudio;
+  $("#row-titles").hidden = mac;   // a Mac doesn't let apps read browser window titles
+  if (mac) $("#m-detect-text").textContent = "When Zoom, Teams, Webex or FaceTime starts using your "
+    + "microphone, a small pop-up offers to start recording. For Meet or Teams in a web browser, "
+    + "turn on “Any web page using the mic” under Advanced. Works while Minutara is open, even minimized.";
+  S.mac = mac;
   fillExportFolders();
   loadBackup(true);
   loadUpdates();
@@ -1042,7 +1048,8 @@ function renderUpdates(u) {
   if (latest) {
     $("#u-new-title").textContent = `Minutara ${latest.version} is available`;
     $("#u-new-sub").textContent = `Released ${dayLabel(new Date(latest.published))} · ${mb(latest.size)} download. ` +
-      "Minutara closes, updates and reopens by itself; your meetings and settings stay as they are.";
+      "Minutara closes, updates and reopens by itself; your meetings and settings stay as they are."
+      + (S.mac ? " macOS may ask again for the microphone and system audio permissions afterwards." : "");
     $("#u-notes").innerHTML = latest.notes ? md(latest.notes) : "";
     $("#u-install").lastChild.textContent = `Install ${latest.version}`;
     $("#u-install").disabled = !u.can_install || UPD_ACTIVE.includes(job.state);

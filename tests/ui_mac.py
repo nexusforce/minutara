@@ -48,7 +48,7 @@ with sync_playwright() as p:
            and "speakers rather than headphones" in pg.inner_text("#mac-note"), pg.inner_text("#mac-note"))
     expect("older Mac: no speakers picker or system audio test", pg.is_hidden("#row-spk") and pg.is_hidden("#t-spk"))
     expect("Mac: mic test still there", pg.is_visible("#t-mic"))
-    expect("Mac: meeting detection settings hidden for now", pg.is_hidden("#meet-group") and pg.is_hidden("#meet-settings"))
+    expect("older Mac: no meeting detection settings", pg.is_hidden("#meet-group") and pg.is_hidden("#meet-settings"))
 
     # macOS 14.2+: their side is recorded; the test button checks it.
     SA.update(available=True, reason="")
@@ -60,6 +60,12 @@ with sync_playwright() as p:
            and "allow it" in note and "speakers rather than headphones" not in note, note)
     expect("Mac: a system audio test, no speakers picker", pg.is_visible("#t-spk") and pg.is_hidden("#row-spk")
            and "Test system audio" in pg.inner_text("#t-spk"), pg.inner_text("#t-spk"))
+    expect("Mac: meeting detection and floating recorder settings", pg.is_visible("#meet-group")
+           and pg.is_visible("#meet-settings") and pg.is_visible("#m-rec-preview")
+           and "FaceTime" in pg.inner_text("#m-detect-text") and "Any web page" in pg.inner_text("#m-detect-text"))
+    pg.click("#meet-settings summary")
+    expect("Mac: no browser title setting (macOS doesn't allow reading them)", pg.is_hidden("#row-titles")
+           and pg.is_visible("[data-key=meeting_browsers]"))
     TESTS = []
 
     def fake_test(route):

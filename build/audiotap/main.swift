@@ -11,7 +11,8 @@
 //
 // It stops when it gets SIGTERM/SIGINT or when Minutara closes its stdin,
 // and the tap disappears with it. `--check` creates the tap, prints the
-// header and exits (Minutara's `doctor` uses it).
+// header and exits (Minutara's `doctor` uses it). `--mic-users` and
+// `--watch-mic` list the apps using a microphone, for meeting detection.
 //
 // Build: swiftc -O -target arm64-apple-macos14.2 build/audiotap/main.swift -o build/minutara-audiotap
 
@@ -51,6 +52,70 @@ func stringProperty(_ object: AudioObjectID, _ selector: AudioObjectPropertySele
     let status = AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value)
     guard status == noErr, let v = value else { return nil }
     return v.takeRetainedValue() as String
+}
+
+// --- which apps are using a microphone (meeting detection) -------------------
+//
+// Core Audio keeps a list of the processes using audio (macOS 14+), and for
+// each one whether it's recording from an input right now. This is what
+// tells Minutara that Zoom or Teams just picked up the mic. Nothing is
+// recorded and no permission is needed: it's only the list.
+//
+//   --mic-users   print the list once, as JSON, and exit
+//   --watch-mic   print it now and again each time it changes, until stdin closes
+
+func micUsers() -> [[String: Any]] {
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var addr = address(kAudioHardwarePropertyProcessObjectList)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
+    var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &ids) == noErr else { return [] }
+    let me = getpid(), parent = getppid()
+    var out: [[String: Any]] = []
+    for id in ids {
+        var running: UInt32 = 0
+        var n = UInt32(MemoryLayout<UInt32>.size)
+        var a = address(kAudioProcessPropertyIsRunningInput)
+        guard AudioObjectGetPropertyData(id, &a, 0, nil, &n, &running) == noErr, running != 0 else { continue }
+        var pid: pid_t = 0
+        n = UInt32(MemoryLayout<pid_t>.size)
+        a = address(kAudioProcessPropertyPID)
+        guard AudioObjectGetPropertyData(id, &a, 0, nil, &n, &pid) == noErr, pid != me, pid != parent else { continue }
+        var buf = [CChar](repeating: 0, count: 4096)
+        let path = proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
+        out.append(["pid": Int(pid), "bundle": stringProperty(id, kAudioProcessPropertyBundleID) ?? "",
+                    "path": path])
+    }
+    return out
+}
+
+func micUsersLine() -> String {
+    let list = micUsers().sorted { ($0["pid"] as? Int ?? 0) < ($1["pid"] as? Int ?? 0) }
+    let data = (try? JSONSerialization.data(withJSONObject: list, options: [.sortedKeys])) ?? Data("[]".utf8)
+    return String(decoding: data, as: UTF8.self) + "\n"
+}
+
+if CommandLine.arguments.contains("--mic-users") {
+    writeAll(Data(micUsersLine().utf8))
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--watch-mic") {
+    DispatchQueue.global().async {
+        var byte: UInt8 = 0
+        while read(0, &byte, 1) > 0 {}
+        exit(0)   // Minutara closed our stdin, or quit
+    }
+    var last = ""
+    while true {
+        let line = micUsersLine()
+        if line != last {
+            writeAll(Data(line.utf8))
+            last = line
+        }
+        Thread.sleep(forTimeInterval: 1.0)
+    }
 }
 
 let checkOnly = CommandLine.arguments.contains("--check")

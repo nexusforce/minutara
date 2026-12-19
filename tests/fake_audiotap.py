@@ -12,6 +12,29 @@ import time
 import numpy as np
 
 mode = os.environ.get("FAKE_TAP", "tone")
+
+# Meeting detection: the apps "using the microphone" are read from a JSON file.
+if "--mic-users" in sys.argv or "--watch-mic" in sys.argv:
+    src = os.environ.get("FAKE_MIC_FILE", "")
+
+    def current():
+        try:
+            with open(src) as f:
+                return json.dumps(json.load(f), sort_keys=True)
+        except (OSError, ValueError):
+            return "[]"
+
+    if "--mic-users" in sys.argv:
+        print(current(), flush=True)
+        sys.exit(0)
+    threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+    last = None
+    while True:
+        now = current()
+        if now != last:
+            print(now, flush=True)
+            last = now
+        time.sleep(0.1)
 if mode == "fail":
     sys.stderr.write("couldn't create the system audio tap (-4)\n")
     sys.exit(3)

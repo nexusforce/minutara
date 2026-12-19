@@ -241,14 +241,89 @@ import importlib  # noqa: E402
 
 updater = importlib.reload(updater)
 check("updates: look for the Mac download", updater.ASSET == "Minutara-macos.zip")
+sys.executable = "/Applications/Minutara.app/Contents/MacOS/Minutara"
 u = updater.Updater(config_mod.load(), app_root=TMP / "macapp")
-check("updates: not installed in place on the Mac (yet)", u.can_apply is False
-      and "download the new version" in u.status()["reason"])
+check("updates: the app found from the running program", u.mac and u.bundle == Path("/Applications/Minutara.app"))
+check("updates: where it can't replace itself, says what to do", u.can_apply is False
+      and "Applications folder" in u.status()["reason"], u.status()["reason"])
 try:
     u.install("1.0.40")
     check("updates: install explains", False)
 except updater.UpdateError as e:
-    check("updates: install explains", "release page" in str(e))
+    check("updates: install explains", "Applications folder" in str(e))
+(TMP / "Apps" / "Minutara.app").mkdir(parents=True)
+u = updater.Updater(config_mod.load(), app_root=TMP / "macapp", bundle=TMP / "Apps" / "Minutara.app")
+check("updates: installed in place on the Mac", u.can_apply is True and u.status()["can_install"] is True)
+
+# ---- meeting detection: Core Audio's list of apps using the mic, via the helper ---------------------
+from minutara import meetings  # noqa: E402
+
+MIC = TMP / "mic-users.json"
+os.environ["FAKE_MIC_FILE"] = str(MIC)
+
+
+def using_mic(*procs):
+    MIC.write_text(json.dumps([dict(pid=1000 + i, **p) for i, p in enumerate(procs)]))
+
+
+ZOOM = {"bundle": "us.zoom.xos", "path": "/Applications/zoom.us.app/Contents/MacOS/zoom.us"}
+TEAMS = {"bundle": "com.microsoft.teams2", "path": "/Applications/Microsoft Teams.app/Contents/MacOS/MSTeams"}
+WEBEX = {"bundle": "Cisco-Systems.Spark", "path": "/Applications/Webex.app/Contents/MacOS/Webex"}
+CHROME = {"bundle": "com.google.Chrome.helper", "path": "/Applications/Google Chrome.app/Contents/Frameworks/"
+          "Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"}
+SAFARI = {"bundle": "com.apple.WebKit.GPU", "path": "/System/Library/Frameworks/WebKit.framework/Versions/A/"
+          "XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU"}
+OURS = {"bundle": "com.vandevs.minutara.audiotap", "path": "/Applications/Minutara.app/Contents/Frameworks/minutara-audiotap"}
+mcfg = config_mod.load()
+mcfg.meeting_apps = meetings.WIN_APPS     # saved before the Mac had detection
+mcfg.meeting_browsers = False
+watch = meetings.MacMicWatch(helper=helper)
+mw = meetings.MeetingWatcher(mcfg, reader=watch, titles=meetings.window_titles)
+
+
+def detected(*procs, settle=0.6):
+    using_mic(*procs)
+    time.sleep(settle)
+    mw.tick()
+    return mw.snapshot()["app"]
+
+
+check("meetings: nothing using the mic", detected() == "")
+check("meetings: Zoom picks up the mic", detected(ZOOM) == "Zoom", mw.snapshot())
+check("meetings: the app's name in the log's list", "zoom.us (us.zoom.xos)" in mw.snapshot()["mic_users"],
+      mw.snapshot()["mic_users"])
+check("meetings: Zoom lets go: ended", detected() == "" and mw.snapshot()["ended"] == "Zoom")
+mw.clear_ended()
+check("meetings: new Teams", detected(TEAMS) == "Teams")
+check("meetings: Webex", detected(WEBEX) == "Webex")
+check("meetings: Minutara's own recording isn't a meeting", detected(OURS) == "")
+check("meetings: a browser doesn't count unless switched on", detected(CHROME) == "")
+mcfg.meeting_browsers = True
+check("meetings: Chrome, when any web page counts", detected(CHROME) == "Chrome")
+check("meetings: Safari (WebKit's process)", detected(SAFARI) == "Safari")
+mcfg.meeting_browsers = False
+check("meetings: the Windows app list carried over still works", meetings.patterns(meetings.WIN_APPS, False)
+      == [p.strip() for p in meetings.MAC_APPS.split(",")])
+first = watch.proc
+first.kill()
+first.wait()
+check("meetings: the helper is restarted if it stops", detected(ZOOM, settle=0.3) == "Zoom"
+      and watch.proc is not first and watch.proc.poll() is None)
+watch.stop()
+check("meetings: the helper stops with Minutara", first.poll() is not None)
+broken = meetings.MeetingWatcher(mcfg, reader=meetings.MacMicWatch(helper=TMP / "nowhere"))
+broken.tick()
+check("meetings: a missing helper shows as a detection error", broken.snapshot()["error"] != ""
+      and broken.snapshot()["app"] == "")
+os.environ["MINUTARA_AUDIOTAP"] = str(TMP / "nowhere" / "minutara-audiotap")
+meetings._mac_watch = meetings.MacMicWatch()
+try:
+    meetings.mic_users()
+    check("meetings: without the helper, says why", False)
+except RuntimeError as e:
+    check("meetings: without the helper, says why", "meeting detection" in str(e) and "missing" in str(e), str(e))
+os.environ["MINUTARA_AUDIOTAP"] = str(helper)
+meetings._mac_watch = meetings.MacMicWatch()
 
 # ---- the window ----------------------------------------------------------------------------------------
 

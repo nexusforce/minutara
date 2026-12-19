@@ -106,15 +106,20 @@ carries over; re-pin the new Minutara.exe to the taskbar.
    System Audio Recording**, and turn Minutara on under **System Audio
    Recording Only**. Settings → Recording → **Test system audio** checks it.
 
-What the Mac version does today: records **your microphone** and, on macOS
-14.2 or later, **what your Mac plays** (their side of the call, from any app,
-through speakers or headphones), transcribes on your Mac (fast on Apple
-Silicon), AI notes and Ask, export, backup, Granola import and the phone
-remote, in its own window. On macOS 13 to 14.1 only the microphone is
-recorded, so play calls through your speakers there. Still to come on the
-Mac: meeting detection, the floating recorder and in-app updates; to update,
-download the new zip and replace Minutara in Applications (macOS may ask for
-the permissions again after that).
+What the Mac version does: records **your microphone** and **what your Mac
+plays** (their side of the call, from any app, through speakers or
+headphones), transcribes on your Mac (fast on Apple Silicon), AI notes and
+Ask, export, backup, Granola import and the phone remote, in its own window.
+On macOS 14.2 or later it also **notices meetings** (Zoom, Teams, Webex or
+FaceTime picking up the microphone) and offers to record, shows the
+**floating recorder** over your call, and **updates itself** from Settings →
+About (with Undo). Keep Minutara in Applications for that; macOS may ask for
+the microphone and system audio permissions again after an update, since the
+app isn't signed with an Apple developer certificate yet. Web meetings count
+when Settings → Meetings → Advanced → "Any web page using the mic" is on (a
+Mac doesn't let apps read browser tab titles). On macOS 13 to 14.1 only the
+microphone is recorded, without detection or in-app updates: play calls
+through your speakers, and update by replacing Minutara in Applications.
 
 Your data lives in `~/Library/Application Support/Minutara` (Settings → Export
 → Open folder shows your meeting copies). From a terminal,

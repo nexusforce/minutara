@@ -19,6 +19,14 @@ each with a Minutara-windows.zip. This module:
 Only the program files are touched (Minutara.exe, minutara-cli.exe, their
 .config files, _internal, README.md, LICENSE). Your notes, recordings,
 transcripts, settings and the speech model are never moved.
+
+On a Mac the program is the Minutara.app bundle (in Applications, usually)
+and your data is in ~/Library/Application Support/Minutara, where the
+updates folder lives too. The same steps apply: download Minutara-macos.zip,
+check it, unpack it with ditto (which keeps the app's links, permissions
+and signature), then apply.sh waits for Minutara to quit, moves the current
+Minutara.app into updates/previous, moves the new one into its place and
+opens it.
 """
 
 from __future__ import annotations
@@ -49,6 +57,8 @@ API = os.environ.get("MINUTARA_UPDATE_API", "https://api.github.com").rstrip("/"
 CHECK_EVERY_S = 20 * 3600
 PROGRAM_FILES = ("_internal", "Minutara.exe", "minutara-cli.exe", "Minutara.exe.config",
                  "minutara-cli.exe.config", "README.md", "LICENSE")
+MAC_APP = "Minutara.app"
+MAC_EXE = ("Contents", "MacOS", "Minutara")
 
 
 class UpdateError(RuntimeError):
@@ -134,6 +144,67 @@ goto mv_try
 """
 
 
+# The Mac's helper: same job as apply.cmd. MIN_APP is the app bundle itself
+# (e.g. /Applications/Minutara.app); MIN_SRC and MIN_BAK hold a Minutara.app.
+APPLY_SH = r"""#!/bin/sh
+LOG="$MIN_UPD/update.log"
+RESULT="$MIN_UPD/last-result.txt"
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG"; }
+case "$MIN_APP" in
+  */*.app) ;;
+  *) log "not an app bundle: $MIN_APP"; echo "failed $MIN_ACTION $MIN_TO the app's location is unexpected" > "$RESULT"; exit 1 ;;
+esac
+echo >> "$LOG"
+log "$MIN_ACTION to $MIN_TO: waiting for Minutara (pid $MIN_PID) to close"
+n=0
+while kill -0 "$MIN_PID" 2>/dev/null; do
+  n=$((n + 1))
+  if [ "$n" -ge 120 ]; then
+    log "Minutara didn't close; nothing was changed"
+    echo "failed $MIN_ACTION $MIN_TO Minutara didn't close in time" > "$RESULT"
+    exit 0
+  fi
+  sleep 1
+done
+sleep 1
+rm -rf "$MIN_BAK"
+mkdir -p "$MIN_BAK"
+xattr -dr com.apple.quarantine "$MIN_SRC/Minutara.app" 2>/dev/null
+if ! mv "$MIN_APP" "$MIN_BAK/Minutara.app" >> "$LOG" 2>&1; then
+  log "couldn't move the current version aside; nothing was changed"
+  echo "failed $MIN_ACTION $MIN_TO macOS didn't let Minutara replace itself (allow Minutara under System Settings, Privacy & Security, App Management, or update by hand)" > "$RESULT"
+elif mv "$MIN_SRC/Minutara.app" "$MIN_APP" >> "$LOG" 2>&1 && [ -x "$MIN_APP/Contents/MacOS/Minutara" ]; then
+  echo "ok $MIN_ACTION $MIN_TO" > "$RESULT"
+  log "done"
+  rm -rf "$MIN_SRC"
+else
+  log "the new version couldn't be moved in; putting the previous version back"
+  rm -rf "$MIN_APP"
+  mv "$MIN_BAK/Minutara.app" "$MIN_APP" >> "$LOG" 2>&1
+  echo "failed $MIN_ACTION $MIN_TO the new version couldn't be moved into place" > "$RESULT"
+fi
+log "starting Minutara"
+open "$MIN_APP" >> "$LOG" 2>&1 || "$MIN_APP/Contents/MacOS/Minutara" > /dev/null 2>&1 &
+exit 0
+"""
+
+
+def _launch_sh(script: Path, env: dict) -> None:
+    """Start apply.sh in its own session, so it outlives Minutara."""
+    try:
+        subprocess.Popen(["/bin/sh", str(script)], env=env, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, close_fds=True, cwd=str(script.parent))
+    except OSError as e:
+        raise UpdateError(f"Couldn't start the update helper: {e}") from e
+
+
+def _bundle_of(exe: str) -> Path | None:
+    """…/Minutara.app/Contents/MacOS/Minutara → …/Minutara.app"""
+    p = Path(exe).resolve()
+    return p.parents[2] if len(p.parents) > 2 and p.parents[2].suffix == ".app" else None
+
+
 def _launch_helper(script: Path, env: dict) -> None:
     """Start apply.cmd detached, with no window, so it outlives Minutara."""
     base = 0
@@ -155,15 +226,22 @@ def _launch_helper(script: Path, env: dict) -> None:
 
 class Updater:
     def __init__(self, cfg, busy=lambda: "", quit_app=None, app_root: Path | None = None,
-                 can_apply: bool | None = None, launch=_launch_helper):
+                 can_apply: bool | None = None, launch=None, platform: str | None = None,
+                 bundle: Path | None = None):
         self.cfg = cfg
         self.busy = busy
         self.quit_app = quit_app or (lambda: None)
-        self.root = Path(app_root or APP_ROOT)
+        self.root = Path(app_root or APP_ROOT)   # data; on Windows the program too
         self.dir = self.root / "updates"
-        self.launch = launch
-        self.can_apply = (getattr(sys, "frozen", False) and sys.platform == "win32") \
-            if can_apply is None else can_apply
+        self.mac = (platform or sys.platform) == "darwin"
+        self.asset = "Minutara-macos.zip" if self.mac else "Minutara-windows.zip"
+        self.bundle = Path(bundle) if bundle else (_bundle_of(sys.executable) if self.mac else None)
+        self.launch = launch or (_launch_sh if self.mac else _launch_helper)
+        frozen = bool(getattr(sys, "frozen", False))
+        if can_apply is None:
+            can_apply = frozen and (self.bundle is not None if self.mac else sys.platform == "win32")
+        self.blocked = self._mac_blocked() if self.mac and can_apply else ""
+        self.can_apply = bool(can_apply) and not self.blocked
         self.lock = threading.Lock()
         self.releases: list[dict] = []
         self.checked_at = ""
@@ -172,6 +250,22 @@ class Updater:
         self.state = self._load_state()
         self.last_result = self._read_result()
         self._stop = threading.Event()
+
+    def _mac_blocked(self) -> str:
+        """Why the Mac app can't replace itself where it is, or ""."""
+        b = self.bundle
+        if b is None:
+            return "Minutara isn't running as an app here."
+        if "/AppTranslocation/" in str(b) or not os.access(b.parent, os.W_OK):
+            return ("To update from here, move Minutara into your Applications folder "
+                    "first (drag it there) and open it from there.")
+        return ""
+
+    def _has_program(self, d: Path) -> bool:
+        """Does this folder hold a complete copy of the program?"""
+        if self.mac:
+            return d.joinpath(MAC_APP, *MAC_EXE).exists()
+        return (d / "Minutara.exe").exists()
 
     # -- remembered between runs
     def _load_state(self) -> dict:
@@ -223,10 +317,10 @@ class Updater:
             shutil.rmtree(rollback, ignore_errors=True)
         else:
             # The helper put the running version back; restore what we set aside.
-            if not (d / "previous" / "Minutara.exe").exists():
+            if not self._has_program(d / "previous"):
                 shutil.rmtree(d / "previous", ignore_errors=True)
                 for keep in (rollback, older):
-                    if (keep / "Minutara.exe").exists():
+                    if self._has_program(keep):
                         os.replace(keep, d / "previous")
                         break
             if pending.get("action") == "undo" and (d / "previous").exists():
@@ -235,7 +329,7 @@ class Updater:
             shutil.rmtree(rollback, ignore_errors=True)
         shutil.rmtree(d / "staged", ignore_errors=True)
         shutil.rmtree(d / "download", ignore_errors=True)
-        if not (d / "previous" / "Minutara.exe").exists():
+        if not self._has_program(d / "previous"):
             self.state.pop("previous", None)
 
     # -- what's out there
@@ -262,7 +356,7 @@ class Updater:
             if rel.get("draft") or rel.get("prerelease"):
                 continue
             ver = parse_version(rel.get("tag_name", ""))
-            asset = next((a for a in rel.get("assets") or [] if a.get("name") == ASSET), None)
+            asset = next((a for a in rel.get("assets") or [] if a.get("name") == self.asset), None)
             if not ver or not asset:
                 continue
             out.append({"version": ".".join(map(str, ver)), "tag": rel.get("tag_name"),
@@ -346,7 +440,7 @@ class Updater:
         need = rel["size"] * 3 + 50_000_000
         if shutil.disk_usage(self.root).free < need:
             raise UpdateError(f"Not enough free disk space (about {need // 1_000_000} MB needed).")
-        zpath = dl / ASSET
+        zpath = dl / self.asset
         h = hashlib.sha256()
         log.info("downloading Minutara %s (%d MB)", rel["version"], rel["size"] // 1_000_000)
         with requests.get(rel["url"], stream=True, timeout=60,
@@ -370,20 +464,38 @@ class Updater:
             names = z.namelist()
             if any(n.startswith(("/", "\\")) or ".." in Path(n).parts for n in names):
                 raise UpdateError("The download has unexpected paths in it. Nothing was changed.")
-            z.extractall(dl / "unpacked")
-        inner = dl / "unpacked" / "Minutara"
-        if not (inner / "Minutara.exe").exists() or not (inner / "_internal").is_dir():
-            raise UpdateError("The download doesn't look like a Minutara release. Nothing was changed.")
-        os.replace(inner, staged)
+            if not self.mac or not Path("/usr/bin/ditto").exists():
+                z.extractall(dl / "unpacked")
+                if self.mac:   # zipfile drops the permissions; the app's program must stay runnable
+                    for info in z.infolist():
+                        mode = (info.external_attr >> 16) & 0o777
+                        if mode and not info.is_dir():
+                            os.chmod(dl / "unpacked" / info.filename, mode)
+        if self.mac:
+            if Path("/usr/bin/ditto").exists():   # keeps the bundle's links, permissions and signature
+                r = subprocess.run(["/usr/bin/ditto", "-x", "-k", str(zpath), str(dl / "unpacked")],
+                                   capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise UpdateError(f"Couldn't unpack the download ({r.stderr.strip()}). Nothing was changed.")
+            inner = dl / "unpacked" / MAC_APP
+            if not inner.joinpath(*MAC_EXE).exists():
+                raise UpdateError("The download doesn't look like a Minutara release. Nothing was changed.")
+            staged.mkdir(parents=True)
+            os.replace(inner, staged / MAC_APP)
+        else:
+            inner = dl / "unpacked" / "Minutara"
+            if not (inner / "Minutara.exe").exists() or not (inner / "_internal").is_dir():
+                raise UpdateError("The download doesn't look like a Minutara release. Nothing was changed.")
+            os.replace(inner, staged)
         shutil.rmtree(dl, ignore_errors=True)
         return staged
 
     def undo(self) -> dict:
         """Swap back the version that was there before the last update."""
         if not self.can_apply:
-            raise UpdateError("Updates install in the Windows app.")
+            raise UpdateError(self.status()["reason"])
         prev = self.state.get("previous")
-        if not prev or not (self.dir / "previous" / "Minutara.exe").exists():
+        if not prev or not self._has_program(self.dir / "previous"):
             raise UpdateError("There's no previous version kept on this computer.")
         why = self.busy()
         if why:
@@ -397,9 +509,15 @@ class Updater:
 
     def _swap(self, src: Path, action: str, to: str) -> None:
         self.job.update(state="installing", message="Minutara will close and reopen in a few seconds.")
-        script = self.dir / "apply.cmd"
-        script.write_text(APPLY_CMD.replace("\n", "\r\n"), encoding="ascii")
-        env = dict(os.environ, MIN_APP=str(self.root), MIN_SRC=str(src), MIN_BAK=str(self.dir / "previous"),
+        if self.mac:
+            script = self.dir / "apply.sh"
+            script.write_text(APPLY_SH, encoding="utf-8")
+            program = str(self.bundle)
+        else:
+            script = self.dir / "apply.cmd"
+            script.write_text(APPLY_CMD.replace("\n", "\r\n"), encoding="ascii")
+            program = str(self.root)
+        env = dict(os.environ, MIN_APP=program, MIN_SRC=str(src), MIN_BAK=str(self.dir / "previous"),
                    MIN_UPD=str(self.dir), MIN_PID=str(os.getpid()), MIN_ACTION=action, MIN_TO=to)
         self.state["pending"] = {"action": action, "to": to, "from": VERSION,
                                  "at": datetime.now().isoformat(timespec="seconds")}
@@ -411,12 +529,17 @@ class Updater:
     # -- for the app
     def status(self) -> dict:
         new = self.newer()
-        prev = self.state.get("previous") if (self.dir / "previous" / "Minutara.exe").exists() else ""
-        return {"current": VERSION, "can_install": self.can_apply,
-                "reason": "" if self.can_apply else
-                ("On a Mac, download the new version from its release page and replace "
-                 "Minutara in Applications." if sys.platform == "darwin" else
-                 "Updates install in the Windows app. Running from source, use git pull."),
+        prev = self.state.get("previous") if self._has_program(self.dir / "previous") else ""
+        if self.can_apply:
+            reason = ""
+        elif self.blocked:
+            reason = self.blocked
+        elif self.mac and getattr(sys, "frozen", False):
+            reason = ("Download the new version from its release page and replace "
+                      "Minutara in Applications.")
+        else:
+            reason = "Updates install in the Windows and Mac apps. Running from source, use git pull."
+        return {"current": VERSION, "can_install": self.can_apply, "reason": reason,
                 "auto_check": bool(getattr(self.cfg, "update_check", True)),
                 "checked_at": self.checked_at, "error": self.error,
                 "available": new["version"] if new else "", "latest": new,

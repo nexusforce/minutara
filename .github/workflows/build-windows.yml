@@ -343,7 +343,10 @@ jobs:
           kill $PID 2>/dev/null || true
           sleep 2
 
-          # Opened as from Finder: the app window opens and serves.
+          # Opened as from Finder: the app window opens and serves. (Apps opened
+          # this way get launchd's environment, so point update checks at the
+          # local test feed there.)
+          launchctl setenv MINUTARA_UPDATE_API http://127.0.0.1:8899
           PORT=$(conf server_port)
           open smoke/Minutara.app
           for i in $(seq 1 60); do sleep 2; curl -sf "http://127.0.0.1:$PORT/api/status?token=$TOKEN" >/dev/null && break; done
@@ -351,6 +354,92 @@ jobs:
           sleep 5
           grep -E "opening the app window|native window unavailable|app window failed" "$DATA/minutara.log" | tail -3 || true
           if grep -qE "native window unavailable|app window failed" "$DATA/minutara.log"; then echo "the app window didn't open"; exit 1; fi
+
+          # The floating recorder appears (without taking focus), and meeting detection runs.
+          python - "$PORT" "$TOKEN" <<'PY'
+          import json, sys, time, urllib.request
+          port, token = sys.argv[1], sys.argv[2]
+          def api(path, body=None):
+              req = urllib.request.Request(f"http://127.0.0.1:{port}{path}?token={token}",
+                                           data=None if body is None else json.dumps(body).encode(),
+                                           headers={"Content-Type": "application/json"})
+              return json.load(urllib.request.urlopen(req, timeout=10))
+          api("/api/widget/preview", {"face": "recording"})
+          for _ in range(40):
+              time.sleep(0.5)
+              w = api("/api/status")["widget"]
+              if w.get("native", {}).get("visible") and w.get("page_mode") == "recording":
+                  break
+          print("floating recorder:", w)
+          assert w.get("native", {}).get("visible") and w.get("page_mode") == "recording", "the floating recorder didn't appear"
+          m = api("/api/status")["meeting"]
+          print("meeting detection:", m)
+          assert m["enabled"] and not m["error"], "meeting detection isn't working"
+          PY
+
+          # Updates: "update" to a test release (this same build, served from a
+          # local copy of GitHub's releases feed), check Minutara restarted on it
+          # with the old app kept, then undo and check it restarted again.
+          FEED="$RUNNER_TEMP/feed"
+          mkdir -p "$FEED/repos/nexusforce/minutara"
+          cp Minutara-macos.zip "$FEED/"
+          python - "$FEED" <<'PY'
+          import hashlib, json, os, sys
+          feed = sys.argv[1]
+          z = os.path.join(feed, "Minutara-macos.zip")
+          data = open(z, "rb").read()
+          rel = [{"tag_name": "v9.9.9", "name": "Minutara 9.9.9", "draft": False, "prerelease": False,
+                  "published_at": "2026-12-01T00:00:00Z", "body": "## What's Changed\n* Test release",
+                  "html_url": "http://127.0.0.1:8899/",
+                  "assets": [{"name": "Minutara-macos.zip", "size": len(data),
+                              "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+                              "browser_download_url": "http://127.0.0.1:8899/Minutara-macos.zip"}]}]
+          json.dump(rel, open(os.path.join(feed, "repos/nexusforce/minutara/releases"), "w"))
+          PY
+          python -m http.server 8899 --bind 127.0.0.1 --directory "$FEED" > /dev/null 2>&1 &
+          FEED_PID=$!
+          sleep 2
+          python - "$PORT" "$TOKEN" "$DATA" <<'PY'
+          import json, os, sys, time, urllib.request
+          port, token, data = sys.argv[1], sys.argv[2], sys.argv[3]
+          def api(path, body=None, method=None):
+              req = urllib.request.Request(f"http://127.0.0.1:{port}{path}?token={token}", method=method,
+                                           data=None if body is None else json.dumps(body).encode(),
+                                           headers={"Content-Type": "application/json"})
+              return json.load(urllib.request.urlopen(req, timeout=30))
+          def wait_restart(old, what):
+              s = None
+              for _ in range(90):
+                  time.sleep(2)
+                  try:
+                      s = api("/api/update")
+                  except Exception:
+                      s = None
+                  if s and s["pid"] != old:
+                      break
+              try:
+                  print("".join(open(os.path.join(data, "updates", "update.log")).readlines()[-12:]))
+              except OSError:
+                  pass
+              assert s and s["pid"] != old, f"{what}: Minutara didn't restart"
+              print(f"{what}: restarted as pid {s['pid']}; result {s['last_result']}")
+              assert s["last_result"].get("ok"), f"{what} failed: {s['last_result']}"
+              return s
+          u = api("/api/update/check", {}, "POST")
+          print("update check:", {k: u[k] for k in ("available", "can_install", "reason", "error")})
+          assert u["available"] == "9.9.9" and u["can_install"], "the update check didn't offer the test release"
+          api("/api/update/install", {"version": "9.9.9"}, "POST")
+          s = wait_restart(u["pid"], "update")
+          kept = os.path.join(data, "updates", "previous", "Minutara.app", "Contents", "MacOS", "Minutara")
+          assert os.path.exists(kept), "the previous app wasn't kept"
+          assert s["previous"], "Undo isn't offered after the update"
+          api("/api/update/undo", {}, "POST")
+          s = wait_restart(s["pid"], "undo")
+          assert s["last_result"]["action"] == "undo", "the undo wasn't recorded"
+          assert os.path.exists(kept), "after undo, the update isn't kept to redo"
+          PY
+          kill $FEED_PID 2>/dev/null || true
+          codesign --verify --deep smoke/Minutara.app && echo "signature after update and undo: ok"
           curl -sf -X POST "http://127.0.0.1:$PORT/api/quit?token=$TOKEN" >/dev/null || true
           sleep 3
           if pgrep -f "Minutara.app/Contents/MacOS/Minutara" >/dev/null; then echo "Quit didn't quit"; exit 1; fi
