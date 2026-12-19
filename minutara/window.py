@@ -171,12 +171,47 @@ def run(url: str, on_closing=None, widget=None) -> bool:
 
 def _main_in_front() -> bool:
     """Is Minutara's main window the one you're using right now?"""
+    if sys.platform == "darwin":
+        return _mac_main_in_front()
     import ctypes
     user32 = ctypes.windll.user32
     hwnd = user32.GetForegroundWindow()
     buf = ctypes.create_unicode_buffer(256)
     user32.GetWindowTextW(hwnd, buf, 256)
     return buf.value == "Minutara"
+
+
+def _mac_main_in_front() -> bool:
+    """On a Mac: Minutara is the active app and its main window is the one in use."""
+    import AppKit
+    native = getattr(_window, "native", None)
+    if native is None or not AppKit.NSApplication.sharedApplication().isActive():
+        return False
+    return bool(native.isVisible() and not native.isMiniaturized()
+                and (native.isKeyWindow() or native.isMainWindow()))
+
+
+def _keep_running(win) -> None:
+    """
+    WebKit suspends the page of a window that isn't on screen, and the
+    floating window is hidden most of the time; its page must keep up with
+    the recording, so let it run (macOS 14+: inactiveSchedulingPolicy = none).
+    """
+    try:
+        from webview.platforms.cocoa import BrowserView
+        view = BrowserView.instances[win.uid].webview
+        prefs = view.configuration().preferences()
+        if prefs.respondsToSelector_("setInactiveSchedulingPolicy:"):
+            prefs.setInactiveSchedulingPolicy_(2)   # WKInactiveSchedulingPolicyNone
+            log.info("floating window: page keeps running while hidden")
+    except Exception as e:
+        log.warning("floating window: couldn't keep its page running while hidden: %s", e)
+
+
+def _on_main(fn) -> None:
+    """Run fn on the Mac's main thread (AppKit windows may only change there)."""
+    from PyObjCTools import AppHelper
+    AppHelper.callAfter(fn)
 
 
 class WidgetUI:
@@ -221,6 +256,9 @@ class WidgetUI:
 
     def _shown(self) -> None:
         self.ready.set()
+        if sys.platform == "darwin":
+            _on_main(self._mac_setup)
+            return
         try:   # rounded corners on Windows 11 (DWMWA_WINDOW_CORNER_PREFERENCE = round)
             import ctypes
             hwnd = self.win.native.Handle.ToInt32()
@@ -228,6 +266,35 @@ class WidgetUI:
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4)
         except Exception:
             pass
+
+    def _mac_setup(self) -> None:
+        """Over every desktop and full-screen apps (a full-screen Zoom call), and
+        not hidden when another app is in front."""
+        try:
+            n = self.win.native
+            n.setCollectionBehavior_(1 | 256)   # CanJoinAllSpaces | FullScreenAuxiliary
+            n.setHidesOnDeactivate_(False)
+        except Exception as e:
+            log.warning("floating window set-up: %s", e)
+        _keep_running(self.win)
+        self._mac_ensure_loaded()
+
+    def _mac_ensure_loaded(self) -> None:
+        """
+        On the Mac, pywebview may leave a window that starts hidden without
+        its page (the web view has no address at all). Load it ourselves.
+        Main thread only.
+        """
+        try:
+            import Foundation
+            from webview.platforms.cocoa import BrowserView
+            view = BrowserView.instances[self.win.uid].webview
+            if view.URL() is None and not view.isLoading():
+                log.info("floating window: loading its page")
+                req = Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(self.url))
+                view.loadRequest_(req)
+        except Exception as e:
+            log.warning("floating window: couldn't load its page: %s", e)
 
     def _moved(self, x, y) -> None:
         if self.visible and self.on_moved:
@@ -273,7 +340,7 @@ class WidgetUI:
             def run(op=op, arg=arg):
                 try:
                     if op == "show":
-                        self._do_show(*arg)
+                        (self._mac_show if sys.platform == "darwin" else self._do_show)(*arg)
                     else:
                         self.visible = False
                         self.win.hide()
@@ -326,6 +393,39 @@ class WidgetUI:
         # must appear regardless. (The page also checks for itself.)
         threading.Thread(target=self._tell_page, args=(mode,), daemon=True).start()
 
+    def _mac_show(self, mode: str, size: tuple[int, int]) -> None:
+        """
+        Show it without taking the keyboard or bringing Minutara forward:
+        pywebview's show() activates the app, which would pull you out of
+        the meeting, so the window is ordered in front directly.
+        """
+        import webview
+        w, h = size
+        x, y = self._place(w, h, webview)
+        done = threading.Event()
+
+        def act():
+            try:
+                import AppKit
+                n = self.win.native
+                sf = (n.screen() or AppKit.NSScreen.mainScreen()).frame()
+                # pywebview's coordinates: from the top left of the screen.
+                n.setFrame_display_(((sf.origin.x + x, sf.origin.y + sf.size.height - y - h), (w, h)), True)
+                n.orderFrontRegardless()
+                self._mac_ensure_loaded()
+                self.last = f"shown {mode}; visible={bool(n.isVisible())}"
+            except Exception as e:
+                self.last = f"show failed: {e.__class__.__name__}: {e}"
+                log.warning("floating window: %s", self.last)
+            finally:
+                done.set()
+
+        _on_main(act)
+        done.wait(5)
+        self.size = (w, h)
+        self.visible = True
+        threading.Thread(target=self._tell_page, args=(mode,), daemon=True).start()
+
     def hwnd(self) -> int:
         """The floating window's Windows handle (0 if it isn't there)."""
         try:
@@ -337,7 +437,22 @@ class WidgetUI:
                 return 0
 
     def native_state(self) -> dict:
-        """What Windows itself says about the floating window."""
+        """What Windows (or macOS) itself says about the floating window."""
+        if sys.platform == "darwin":
+            try:
+                out = {"found": True, "visible": bool(self.win.native.isVisible()), "last": self.last}
+                try:
+                    from webview.platforms.cocoa import BrowserView
+                    view = BrowserView.instances[self.win.uid].webview
+                    url = view.URL()
+                    out.update(url=str(url.absoluteString()).split("?")[0] if url else "",
+                               loading=bool(view.isLoading()), progress=float(view.estimatedProgress()),
+                               title=str(view.title() or ""))
+                except Exception as e:
+                    out["webview"] = f"{e.__class__.__name__}: {e}"
+                return out
+            except Exception as e:
+                return {"found": False, "visible": False, "last": self.last, "error": str(e)}
         try:
             h = self.hwnd()
             return {"found": bool(h), "visible": bool(h and _user32().IsWindowVisible(h)),

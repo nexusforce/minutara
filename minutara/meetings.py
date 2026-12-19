@@ -16,11 +16,20 @@ which apps Windows says are using the mic.
 Which apps count is a setting (meeting_apps), so a new or renamed meeting
 app is a settings change, not a code change. Browsers (Google Meet, Teams
 on the web) are opt-in, since any web page using the mic would count.
+
+On a Mac (macOS 14.2 and later) the same list comes from Core Audio, which
+knows which processes are recording from an input: the minutara-audiotap
+helper watches it (`--watch-mic`) and reports each app's path and bundle id,
+e.g. "/Applications/zoom.us.app/Contents/MacOS/zoom.us (us.zoom.xos)". A Mac
+doesn't let apps read other apps' window titles without the screen-recording
+permission, so there a browser counts only with "any web page" switched on.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -32,7 +41,9 @@ log = get("minutara.meetings")
 MIC_KEY = (r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager"
            r"\ConsentStore\microphone")
 
-DEFAULT_APPS = "zoom.exe, teams.exe, msteams, webex, ciscocollabhost.exe"
+WIN_APPS = "zoom.exe, teams.exe, msteams, webex, ciscocollabhost.exe"
+MAC_APPS = "zoom.us, com.microsoft.teams, webex, cisco-systems.spark, facetime"
+DEFAULT_APPS = MAC_APPS if sys.platform == "darwin" else WIN_APPS
 # A browser using the mic counts as a meeting when one of its windows is
 # titled like one (Teams, Meet and Zoom on the web, or installed as web apps).
 DEFAULT_TITLES = ("microsoft teams, | teams, google meet, meet -, meet \u2013, meet.google, "
@@ -42,11 +53,18 @@ TITLE_NAMES = (("teams", "Teams"), ("meet", "Google Meet"), ("zoom", "Zoom"),
                ("huddle", "Slack"))
 BROWSERS = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
             "vivaldi.exe", "arc.exe")
+# On a Mac, browsers record through helper processes inside their app (or, for
+# Safari, WebKit's own): matched by path and bundle id.
+MAC_BROWSERS = ("google chrome", "com.google.chrome", "microsoft edge", "com.microsoft.edgemac",
+                "firefox", "org.mozilla", "brave browser", "com.brave.browser", "/arc.app/",
+                "company.thebrowser", "com.apple.webkit", "safari", "opera", "vivaldi")
 
 # Friendly names for what's matched (first hit wins).
 NAMES = (
     ("zoom", "Zoom"), ("msteams", "Teams"), ("teams", "Teams"),
-    ("webex", "Webex"), ("ciscocollab", "Webex"), ("slack", "Slack"),
+    ("webex", "Webex"), ("ciscocollab", "Webex"), ("cisco-systems", "Webex"), ("slack", "Slack"),
+    ("facetime", "FaceTime"), ("microsoft edge", "Edge"), ("com.apple.webkit", "Safari"),
+    ("safari", "Safari"), ("/arc.app/", "Arc"), ("company.thebrowser", "Arc"),
     ("chrome", "Chrome"), ("msedge", "Edge"), ("firefox", "Firefox"),
     ("brave", "Brave"), ("opera", "Opera"), ("vivaldi", "Vivaldi"), ("arc.exe", "Arc"),
 )
@@ -145,11 +163,95 @@ def audio_session_users() -> list[str]:
     return out
 
 
+class MacMicWatch:
+    """
+    The Mac's list of apps using a microphone, kept current by one long-running
+    `minutara-audiotap --watch-mic`, which prints the list whenever it changes.
+    Restarted if it stops; it ends by itself when Minutara does (its stdin
+    closes).
+    """
+
+    def __init__(self, helper=None):
+        self.helper = helper     # path to minutara-audiotap; None = find it
+        self.proc = None
+        self.users: list[str] = []
+        self.fresh = threading.Event()
+        self.lock = threading.Lock()
+        self.failed_at = 0.0
+        self.error = ""
+
+    @staticmethod
+    def entry(p: dict) -> str:
+        path, bundle = str(p.get("path") or ""), str(p.get("bundle") or "")
+        if path and bundle:
+            return f"{path} ({bundle})"
+        return path or bundle or f"pid {p.get('pid')}"
+
+    def _start(self) -> None:
+        helper = self.helper
+        if helper is None:
+            from .capture import system_audio
+            ok, info = system_audio()
+            if not ok:
+                raise RuntimeError("meeting detection isn't available: " + info.replace(
+                    "recording the other side of calls needs", "it needs").split("; only")[0])
+            helper = info
+        self.fresh.clear()
+        self.proc = subprocess.Popen([str(helper), "--watch-mic"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True,
+                         name="mic-watch").start()
+        if not self.fresh.wait(5):
+            raise RuntimeError("the audio helper didn't answer")
+
+    def _read(self, proc) -> None:
+        for line in iter(proc.stdout.readline, b""):
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            me = str(os.getpid())
+            users = [self.entry(p) for p in data if isinstance(p, dict)
+                     and str(p.get("pid")) != me and "minutara" not in self.entry(p).lower()]
+            with self.lock:
+                self.users = users
+            self.fresh.set()
+
+    def __call__(self) -> list[str]:
+        with self.lock:
+            alive = self.proc is not None and self.proc.poll() is None
+        if not alive:
+            if time.monotonic() - self.failed_at < 30 and self.error:
+                raise RuntimeError(self.error)   # don't restart it every 2 seconds
+            try:
+                self._start()
+                self.error = ""
+            except Exception as e:
+                self.failed_at, self.error = time.monotonic(), str(e)
+                self.stop()
+                raise
+        with self.lock:
+            return list(self.users)
+
+    def stop(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.stdin.close()
+                proc.wait(timeout=2)
+            except Exception:
+                proc.kill()
+
+
+_mac_watch = MacMicWatch()
 _source_errors: dict[str, str] = {}
 
 
 def mic_users() -> list[str]:
-    """Everything known to be using the microphone: privacy record + audio sessions."""
+    """Everything known to be using the microphone: privacy record + audio sessions
+    (on a Mac, Core Audio's list)."""
+    if sys.platform == "darwin":
+        return _mac_watch()
     users: list[str] = []
     for name, source in (("registry", registry_mic_users), ("audio sessions", audio_session_users)):
         try:
@@ -226,9 +328,11 @@ def meeting_in_title(title: str, title_pats: list[str]) -> str:
 
 
 def patterns(apps: str, browsers: bool) -> list[str]:
+    if sys.platform == "darwin" and (apps or "").strip() == WIN_APPS:
+        apps = MAC_APPS   # settings carried over from before the Mac had detection
     pats = [p.strip().lower() for p in (apps or "").split(",") if p.strip()]
     if browsers:
-        pats += list(BROWSERS)
+        pats += list(MAC_BROWSERS if sys.platform == "darwin" else BROWSERS)
     return pats
 
 

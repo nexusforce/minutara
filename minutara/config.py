@@ -163,7 +163,9 @@ class Config:
 
     # --- Meeting detection and the floating recorder ---
     meeting_detect: bool = True        # pop up "Meeting detected" when a meeting app takes the mic
-    meeting_apps: str = "zoom.exe, teams.exe, msteams, webex, ciscocollabhost.exe"
+    meeting_apps: str = ("zoom.us, com.microsoft.teams, webex, cisco-systems.spark, facetime"
+                         if sys.platform == "darwin" else
+                         "zoom.exe, teams.exe, msteams, webex, ciscocollabhost.exe")
     meeting_titles: str = ("microsoft teams, | teams, google meet, meet -, meet \u2013, meet.google, "
                            "zoom, webex, whereby, jitsi, huddle")   # browser windows that count
     meeting_browsers: bool = False     # count ANY web page using the mic as a meeting
@@ -336,6 +338,10 @@ def load() -> Config:
         env = _env(key.upper())
         if env is not None:
             setattr(cfg, key, _coerce(env, default))
+
+    # Mac settings saved before the Mac had meeting detection hold the Windows app names.
+    if sys.platform == "darwin" and cfg.meeting_apps == "zoom.exe, teams.exe, msteams, webex, ciscocollabhost.exe":
+        cfg.meeting_apps = "zoom.us, com.microsoft.teams, webex, cisco-systems.spark, facetime"
 
     cfg.ai = merge(AI_DEFAULTS, file_data.get("ai"))
     cfg.granola = merge(GRANOLA_DEFAULTS, file_data.get("granola"))

@@ -239,7 +239,7 @@
         <h2 class="group" id="meet-group">Meetings</h2>
         <div class="card rows" id="meet-settings">
           <div class="srow">
-            <div class="stext"><b>Detect meetings</b><small>When Zoom, Teams or Webex starts using your microphone (the app, or Teams, Meet and Zoom in a web browser), a small pop-up offers to start recording. Works while Minutara is open, even minimized.</small><small id="m-live"></small></div>
+            <div class="stext"><b>Detect meetings</b><small id="m-detect-text">When Zoom, Teams or Webex starts using your microphone (the app, or Teams, Meet and Zoom in a web browser), a small pop-up offers to start recording. Works while Minutara is open, even minimized.</small><small id="m-live"></small></div>
             <label class="switch"><input type="checkbox" data-key="meeting_detect"><span></span></label>
           </div>
           <div class="srow">
@@ -254,7 +254,7 @@
           <details class="adv">
             <summary>Advanced</summary>
             <div class="srow"><div class="stext"><b>Meeting apps</b><small>Parts of the app names to watch for, separated by commas. Add one if your meeting app isn't caught.</small></div><input class="field wide" data-key="meeting_apps" spellcheck="false"></div>
-            <div class="srow"><div class="stext"><b>Meeting page titles</b><small>Teams, Google Meet or Zoom in a web browser count when the browser is using your mic and one of its windows is titled with one of these.</small></div><input class="field wide" data-key="meeting_titles" spellcheck="false"></div>
+            <div class="srow" id="row-titles"><div class="stext"><b>Meeting page titles</b><small>Teams, Google Meet or Zoom in a web browser count when the browser is using your mic and one of its windows is titled with one of these.</small></div><input class="field wide" data-key="meeting_titles" spellcheck="false"></div>
             <div class="srow"><div class="stext"><b>Any web page using the mic</b><small>Count every browser mic use as a meeting, whatever the page.</small></div><label class="switch"><input type="checkbox" data-key="meeting_browsers"><span></span></label></div>
           </details>
         </div>

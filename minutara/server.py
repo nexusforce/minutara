@@ -457,6 +457,11 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
             # The floating window polls constantly; it doesn't count as you using Minutara.
             if not request.headers.get("X-Minutara-Widget"):
                 activity["t"] = time.monotonic()
+            elif not activity.get("widget_heard"):
+                activity["widget_heard"] = True
+                log.info("floating window: its page is talking to Minutara")
+        elif request.path == "/widget":
+            log.info("floating window: page requested (token %s)", "ok" if authed() else "wrong")
 
     def fail(code: int, message: str):
         return jsonify({"ok": False, "message": message}), code
@@ -1468,10 +1473,9 @@ def serve(cfg: Config, open_browser: bool = False) -> None:
             save_timer["t"] = threading.Timer(1.0, config_mod.save, args=(cfg,))
             save_timer["t"].start()
 
-        if sys.platform != "darwin":   # the floating recorder isn't on the Mac yet
-            ui = window.WidgetUI(widget_url, cfg.widget_pos, on_moved=moved)
-            state["widget"].ui = ui
-            state["widget"].start()
+        ui = window.WidgetUI(widget_url, cfg.widget_pos, on_moved=moved)
+        state["widget"].ui = ui
+        state["widget"].start()
     except Exception:
         log.exception("floating window unavailable")
 
