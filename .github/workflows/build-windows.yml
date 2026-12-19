@@ -346,6 +346,7 @@ jobs:
           # Opened as from Finder: the app window opens and serves. (Apps opened
           # this way get launchd's environment, so point update checks at the
           # local test feed there.)
+          export MINUTARA_UPDATE_API=http://127.0.0.1:8899
           launchctl setenv MINUTARA_UPDATE_API http://127.0.0.1:8899
           PORT=$(conf server_port)
           open smoke/Minutara.app
