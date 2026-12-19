@@ -457,6 +457,11 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
             # The floating window polls constantly; it doesn't count as you using Minutara.
             if not request.headers.get("X-Minutara-Widget"):
                 activity["t"] = time.monotonic()
+            elif not activity.get("widget_heard"):
+                activity["widget_heard"] = True
+                log.info("floating window: its page is talking to Minutara")
+        elif request.path == "/widget":
+            log.info("floating window: page requested (token %s)", "ok" if authed() else "wrong")
 
     def fail(code: int, message: str):
         return jsonify({"ok": False, "message": message}), code

@@ -421,7 +421,17 @@ class WidgetUI:
         """What Windows (or macOS) itself says about the floating window."""
         if sys.platform == "darwin":
             try:
-                return {"found": True, "visible": bool(self.win.native.isVisible()), "last": self.last}
+                out = {"found": True, "visible": bool(self.win.native.isVisible()), "last": self.last}
+                try:
+                    from webview.platforms.cocoa import BrowserView
+                    view = BrowserView.instances[self.win.uid].webview
+                    url = view.URL()
+                    out.update(url=str(url.absoluteString()).split("?")[0] if url else "",
+                               loading=bool(view.isLoading()), progress=float(view.estimatedProgress()),
+                               title=str(view.title() or ""))
+                except Exception as e:
+                    out["webview"] = f"{e.__class__.__name__}: {e}"
+                return out
             except Exception as e:
                 return {"found": False, "visible": False, "last": self.last, "error": str(e)}
         try:
