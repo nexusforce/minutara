@@ -433,6 +433,8 @@ jobs:
               return s
           u = api("/api/update/check", {}, "POST")
           print("update check:", {k: u[k] for k in ("available", "can_install", "reason", "error")})
+          if u["available"] != "9.9.9":
+              print("".join(l for l in open(os.path.join(data, "minutara.log")).readlines() if "update" in l)[-3000:])
           assert u["available"] == "9.9.9" and u["can_install"], "the update check didn't offer the test release"
           api("/api/update/install", {"version": "9.9.9"}, "POST")
           s = wait_restart(u["pid"], "update")
