@@ -402,9 +402,15 @@ jobs:
                               "browser_download_url": "http://127.0.0.1:8899/Minutara-macos.zip"}]}]
           json.dump(rel, open(os.path.join(feed, "repos/nexusforce/minutara/releases"), "w"))
           PY
-          python -m http.server 8899 --bind 127.0.0.1 --directory "$FEED" > /dev/null 2>&1 &
+          nohup python -m http.server 8899 --bind 127.0.0.1 --directory "$FEED" > "$RUNNER_TEMP/feed.log" 2>&1 &
           FEED_PID=$!
-          sleep 2
+          for i in $(seq 1 30); do
+            curl -sf -m 3 -o /dev/null "http://127.0.0.1:8899/repos/nexusforce/minutara/releases" && break
+            sleep 1
+          done
+          curl -sf -m 5 -o /dev/null "http://127.0.0.1:8899/repos/nexusforce/minutara/releases" \
+            || { echo "the test feed isn't answering"; ps -p $FEED_PID; cat "$RUNNER_TEMP/feed.log"; exit 1; }
+          echo "test feed up"
           python - "$PORT" "$TOKEN" "$DATA" <<'PY'
           import json, os, sys, time, urllib.request
           port, token, data = sys.argv[1], sys.argv[2], sys.argv[3]
