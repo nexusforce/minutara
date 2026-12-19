@@ -180,10 +180,12 @@ def cmd_doctor(args, cfg) -> None:
         return "Silero VAD model loads"
 
     def capture_check():
-        if platform.system() != "Windows":
-            return "skipped (Windows only)"
-        from .capture import list_input_devices
+        if platform.system() not in ("Windows", "Darwin"):
+            return "skipped (Windows and Mac only)"
+        from .capture import LOOPBACK, list_input_devices
         d = list_input_devices()
+        if not LOOPBACK:
+            return f"{len(d['mics'])} microphone(s); their side of calls: not yet on this system"
         return f"{len(d['mics'])} microphone(s); speakers via {d['loopback'] or 'none found'}"
 
     def web_check():
@@ -195,8 +197,8 @@ def cmd_doctor(args, cfg) -> None:
         return str(WEB_DIR)
 
     def window_check():
-        if platform.system() != "Windows":
-            return "skipped (Windows only)"
+        if platform.system() not in ("Windows", "Darwin"):
+            return "skipped (Windows and Mac only)"
         from . import window
         ok, detail = window.available()
         if ok:

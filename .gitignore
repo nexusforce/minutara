@@ -41,3 +41,4 @@ build/*.ico
 
 # Downloaded updates and the previous version kept for Undo
 updates/
+build/*.icns

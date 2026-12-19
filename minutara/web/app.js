@@ -970,6 +970,10 @@ async function loadSettings() {
   renderGranola();
   $("#s-credit-version").textContent = c.version && c.version !== "dev" ? c.version : "";
   loadDevices(c.mic_device, c.speaker_device);
+  const mac = c.platform === "darwin";   // Windows-only parts, for now
+  $("#mac-note").hidden = !mac;
+  $("#row-spk").hidden = $("#t-spk").hidden = mac;
+  $("#meet-group").hidden = $("#meet-settings").hidden = mac;
   fillExportFolders();
   loadBackup(true);
   loadUpdates();
@@ -1034,6 +1038,9 @@ function renderUpdates(u) {
     $("#u-notes").innerHTML = latest.notes ? md(latest.notes) : "";
     $("#u-install").lastChild.textContent = `Install ${latest.version}`;
     $("#u-install").disabled = !u.can_install || UPD_ACTIVE.includes(job.state);
+    $("#u-install").hidden = !u.can_install;
+    $("#u-page").hidden = u.can_install || !latest.page;
+    if (latest.page) $("#u-page").href = latest.page;
   }
   const active = UPD_ACTIVE.includes(job.state);
   $("#u-job").hidden = !active;

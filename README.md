@@ -37,6 +37,16 @@ switch it on.
 
 ## Download the app (easiest)
 
+| | Download | Needs |
+|---|---|---|
+| **Windows** | [Minutara-windows.zip](https://github.com/nexusforce/minutara/releases/latest/download/Minutara-windows.zip) | 64-bit Windows 10/11 (ARM laptops too) |
+| **Mac** (early) | [Minutara-macos.zip](https://github.com/nexusforce/minutara/releases/latest/download/Minutara-macos.zip) | Apple Silicon (M1 or later), macOS 13+ |
+
+Both links always fetch the newest release; every release is on the
+[Releases page](https://github.com/nexusforce/minutara/releases).
+
+### Windows
+
 Grab **Minutara-windows.zip** from the [latest release](https://github.com/nexusforce/minutara/releases/latest),
 extract it somewhere permanent (or onto a USB stick) and double-click
 **Minutara.exe**. No Python needed. It's built automatically on every merge
@@ -82,7 +92,30 @@ carries over; re-pin the new Minutara.exe to the taskbar.
   Closing the window quits Minutara; a recording in progress is stopped and
   saved first, and a transcription under way finishes in the background.
 
+### Mac (early version)
+
+1. Download **Minutara-macos.zip** and double-click it to unzip.
+2. Drag **Minutara** into **Applications**.
+3. Open it. macOS says it can't check it for malicious software (the app
+   isn't notarized by Apple yet). Click **Done**, then open **System Settings
+   → Privacy & Security**, scroll down and click **Open Anyway** next to
+   Minutara. You only do this once.
+4. The first recording asks for your **microphone**: allow it.
+
+What the Mac version does today: records **your microphone**, transcribes
+on your Mac (fast on Apple Silicon), AI notes and Ask, export, backup, Granola
+import and the phone remote, in its own window. Still to come on the Mac:
+recording the call's own audio (their side), meeting detection, the floating
+recorder and in-app updates. Until then, play calls through your speakers
+rather than headphones so the microphone hears both sides, and update by
+downloading the new zip and replacing Minutara in Applications.
+
+Your data lives in `~/Library/Application Support/Minutara` (Settings → Export
+→ Open folder shows your meeting copies). From a terminal,
+`/Applications/Minutara.app/Contents/MacOS/Minutara doctor` checks every part.
+
 To build the .exe yourself: `powershell -ExecutionPolicy Bypass -File build\build_exe.ps1`.
+The Mac app: `python build/make_icon.py && python -m PyInstaller build/minutara-mac.spec`.
 
 ## Quick start (from a clone)
 

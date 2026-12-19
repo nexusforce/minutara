@@ -1,4 +1,4 @@
-## Install
+## Install on Windows
 
 1. Download **Minutara-windows.zip** below.
 2. Right-click the zip → **Properties** → tick **Unblock** → OK. (Optional, but it saves a Windows warning.)
@@ -14,3 +14,14 @@ Your settings, notes and recordings are stored next to Minutara.exe, and a reada
 Runs on 64-bit Windows 10/11, including ARM laptops (through Windows' built-in x64 emulation). The first transcription downloads the speech model (~500 MB for `small.en`).
 
 Something not working? Run `minutara-cli.exe doctor` in the folder: it checks every part Minutara needs and says which one failed.
+
+## Install on a Mac (early version)
+
+Apple Silicon (M1 or later), macOS 13 or newer.
+
+1. Download **Minutara-macos.zip** below and double-click it to unzip.
+2. Drag **Minutara** into **Applications** and open it.
+3. macOS can't check it for malicious software (it isn't notarized yet): click **Done**, then **System Settings → Privacy & Security → Open Anyway**. Once only.
+4. Allow the microphone when the first recording asks.
+
+On the Mac, Minutara records your microphone for now; recording the call's own audio, meeting detection, the floating recorder and in-app updates come next. To update, download the new zip and replace Minutara in Applications. Your data stays in `~/Library/Application Support/Minutara`.

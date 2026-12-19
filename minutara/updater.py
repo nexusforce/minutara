@@ -44,7 +44,7 @@ from .version import VERSION
 
 log = get("minutara.updater")
 
-ASSET = "Minutara-windows.zip"
+ASSET = "Minutara-macos.zip" if sys.platform == "darwin" else "Minutara-windows.zip"
 API = os.environ.get("MINUTARA_UPDATE_API", "https://api.github.com").rstrip("/")
 CHECK_EVERY_S = 20 * 3600
 PROGRAM_FILES = ("_internal", "Minutara.exe", "minutara-cli.exe", "Minutara.exe.config",
@@ -311,7 +311,7 @@ class Updater:
     def install(self, version: str) -> dict:
         """Download, check and unpack a release, then swap it in (Minutara restarts)."""
         if not self.can_apply:
-            raise UpdateError("Updates install in the Windows app. Running from source, use git pull.")
+            raise UpdateError(self.status()["reason"])
         why = self.busy()
         if why:
             raise UpdateError(f"Minutara is busy ({why}). Try again when it's done.")
@@ -414,7 +414,9 @@ class Updater:
         prev = self.state.get("previous") if (self.dir / "previous" / "Minutara.exe").exists() else ""
         return {"current": VERSION, "can_install": self.can_apply,
                 "reason": "" if self.can_apply else
-                "Updates install in the Windows app. Running from source, use git pull.",
+                ("On a Mac, download the new version from its release page and replace "
+                 "Minutara in Applications." if sys.platform == "darwin" else
+                 "Updates install in the Windows app. Running from source, use git pull."),
                 "auto_check": bool(getattr(self.cfg, "update_check", True)),
                 "checked_at": self.checked_at, "error": self.error,
                 "available": new["version"] if new else "", "latest": new,

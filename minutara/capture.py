@@ -33,7 +33,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import pyaudiowpatch as pyaudio
+
+try:
+    import pyaudiowpatch as pyaudio   # Windows: WASAPI, with speaker loopback
+    LOOPBACK = True
+except ImportError:                    # Mac: PortAudio through sounddevice, microphone only
+    from . import pa_compat as pyaudio
+    LOOPBACK = False
 
 from .log import get
 
@@ -77,6 +83,9 @@ def _find_loopback(p: pyaudio.PyAudio, name: str = "") -> dict:
     The capture side of an output device: the one named in Settings → Speakers,
     else the one matching Windows' current default output.
     """
+    if not LOOPBACK:
+        raise RuntimeError("recording the other side of calls isn't available on this "
+                           "computer yet; only your microphone is recorded")
     # Loopback devices are exposed as separate INPUT devices whose name
     # contains the output device's name.
     loops = list(p.get_loopback_device_info_generator())
@@ -110,6 +119,14 @@ def _wasapi_mics(p: pyaudio.PyAudio) -> list[dict]:
     one with full names, and the one the speaker capture uses, so both
     channels run on the same clockwork.
     """
+    if not LOOPBACK:   # no WASAPI here: every input device, each name once
+        out, seen = [], set()
+        for i in range(p.get_device_count()):
+            d = p.get_device_info_by_index(i)
+            if int(d.get("maxInputChannels", 0)) > 0 and d["name"] not in seen:
+                seen.add(d["name"])
+                out.append(d)
+        return out
     idx = _wasapi(p)["index"]
     out = []
     for i in range(p.get_device_count()):
@@ -132,6 +149,13 @@ def _pick_mic(p: pyaudio.PyAudio, name: str) -> dict:
                 if match(str(d["name"]).lower()):
                     return d
         log.warning("Configured mic %r not found; using the system default.", name)
+    if not LOOPBACK:
+        try:
+            return p.get_default_input_device_info()
+        except Exception:
+            if mics:
+                return mics[0]
+            raise RuntimeError("No microphone found.") from None
     default = _wasapi(p).get("defaultInputDevice", -1)
     if default is not None and default >= 0:
         return p.get_device_info_by_index(default)
@@ -141,7 +165,7 @@ def _pick_mic(p: pyaudio.PyAudio, name: str) -> dict:
 
 
 def list_input_devices() -> dict:
-    """Device names for the settings UI. Windows-only, like the rest of capture."""
+    """Device names for the settings UI (no speakers where there's no loopback)."""
     p = pyaudio.PyAudio()
     try:
         mics, default, loopback = [], "", ""
