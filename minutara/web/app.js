@@ -971,8 +971,16 @@ async function loadSettings() {
   $("#s-credit-version").textContent = c.version && c.version !== "dev" ? c.version : "";
   loadDevices(c.mic_device, c.speaker_device);
   const mac = c.platform === "darwin";   // Windows-only parts, for now
+  const sysAudio = mac && !!(c.system_audio && c.system_audio.available);
   $("#mac-note").hidden = !mac;
-  $("#row-spk").hidden = $("#t-spk").hidden = mac;
+  if (mac && !sysAudio) {
+    const why = (c.system_audio && c.system_audio.reason) || "recording the other side of calls isn't available on this Mac";
+    $("#mac-note-text").textContent = why.charAt(0).toUpperCase() + why.slice(1)
+      + ". Until then, play the call through your speakers rather than headphones so your microphone hears both sides.";
+  }
+  $("#row-spk").hidden = mac;   // the Mac records every app's sound, whichever output it uses
+  $("#t-spk").hidden = mac && !sysAudio;
+  $("#t-spk").lastChild.textContent = mac ? "Test system audio" : "Test speakers";
   $("#meet-group").hidden = $("#meet-settings").hidden = mac;
   fillExportFolders();
   loadBackup(true);

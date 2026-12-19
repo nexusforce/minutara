@@ -29,6 +29,7 @@ Thumbs.db
 # Build intermediates
 build/minutara/
 build/minutara.ico
+build/minutara-audiotap
 
 # Auto-saved meeting documents (private)
 Meeting notes/

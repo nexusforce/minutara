@@ -40,7 +40,7 @@ switch it on.
 | | Download | Needs |
 |---|---|---|
 | **Windows** | [Minutara-windows.zip](https://github.com/nexusforce/minutara/releases/latest/download/Minutara-windows.zip) | 64-bit Windows 10/11 (ARM laptops too) |
-| **Mac** (early) | [Minutara-macos.zip](https://github.com/nexusforce/minutara/releases/latest/download/Minutara-macos.zip) | Apple Silicon (M1 or later), macOS 13+ |
+| **Mac** (early) | [Minutara-macos.zip](https://github.com/nexusforce/minutara/releases/latest/download/Minutara-macos.zip) | Apple Silicon (M1 or later), macOS 13+ (14.2+ for their side of calls) |
 
 Both links always fetch the newest release; every release is on the
 [Releases page](https://github.com/nexusforce/minutara/releases).
@@ -100,22 +100,30 @@ carries over; re-pin the new Minutara.exe to the taskbar.
    isn't notarized by Apple yet). Click **Done**, then open **System Settings
    → Privacy & Security**, scroll down and click **Open Anyway** next to
    Minutara. You only do this once.
-4. The first recording asks for your **microphone**: allow it.
+4. The first recording asks for your **microphone** and, on macOS 14.2 or
+   later, to **record system audio** (the other side of your calls): allow
+   both. If you missed it: **System Settings → Privacy & Security → Screen &
+   System Audio Recording**, and turn Minutara on under **System Audio
+   Recording Only**. Settings → Recording → **Test system audio** checks it.
 
-What the Mac version does today: records **your microphone**, transcribes
-on your Mac (fast on Apple Silicon), AI notes and Ask, export, backup, Granola
-import and the phone remote, in its own window. Still to come on the Mac:
-recording the call's own audio (their side), meeting detection, the floating
-recorder and in-app updates. Until then, play calls through your speakers
-rather than headphones so the microphone hears both sides, and update by
-downloading the new zip and replacing Minutara in Applications.
+What the Mac version does today: records **your microphone** and, on macOS
+14.2 or later, **what your Mac plays** (their side of the call, from any app,
+through speakers or headphones), transcribes on your Mac (fast on Apple
+Silicon), AI notes and Ask, export, backup, Granola import and the phone
+remote, in its own window. On macOS 13 to 14.1 only the microphone is
+recorded, so play calls through your speakers there. Still to come on the
+Mac: meeting detection, the floating recorder and in-app updates; to update,
+download the new zip and replace Minutara in Applications (macOS may ask for
+the permissions again after that).
 
 Your data lives in `~/Library/Application Support/Minutara` (Settings → Export
 → Open folder shows your meeting copies). From a terminal,
 `/Applications/Minutara.app/Contents/MacOS/Minutara doctor` checks every part.
 
 To build the .exe yourself: `powershell -ExecutionPolicy Bypass -File build\build_exe.ps1`.
-The Mac app: `python build/make_icon.py && python -m PyInstaller build/minutara-mac.spec`.
+The Mac app: build the system audio helper with `swiftc -O -target arm64-apple-macos14.2
+build/audiotap/main.swift -o build/minutara-audiotap`, then
+`python build/make_icon.py && python -m PyInstaller build/minutara-mac.spec`.
 
 ## Quick start (from a clone)
 

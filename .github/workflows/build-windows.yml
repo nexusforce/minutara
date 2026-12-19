@@ -297,6 +297,17 @@ jobs:
           echo "MINUTARA_VERSION=$v" >> "$GITHUB_ENV"
           echo "version $v"
 
+      - name: Build the system audio helper
+        run: |
+          set -euo pipefail
+          swiftc --version
+          swiftc -O -target arm64-apple-macos14.2 build/audiotap/main.swift \
+            -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker build/audiotap/Info.plist \
+            -o build/minutara-audiotap
+          file build/minutara-audiotap
+          # The runner may not grant system audio recording; report, don't fail.
+          ./build/minutara-audiotap --check || echo "helper --check exited $? (permission on the runner, probably)"
+
       - name: Build Minutara.app
         run: |
           python build/make_icon.py
@@ -314,6 +325,10 @@ jobs:
           APP=smoke/Minutara.app/Contents/MacOS/Minutara
           DATA="$HOME/Library/Application Support/Minutara"
           codesign --verify --deep smoke/Minutara.app && echo "signature: ok (ad-hoc)"
+          TAP=$(find smoke/Minutara.app -name minutara-audiotap -type f | head -1)
+          test -n "$TAP" && test -x "$TAP" || { echo "the system audio helper isn't in the app"; exit 1; }
+          echo "helper: $TAP"
+          /usr/libexec/PlistBuddy -c "Print :NSAudioCaptureUsageDescription" smoke/Minutara.app/Contents/Info.plist
           "$APP" doctor --transcribe
 
           conf() { python -c "import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$DATA/config.json" "$1"; }
@@ -324,6 +339,7 @@ jobs:
           curl -sf "http://127.0.0.1:8790/api/status?token=$TOKEN" | python -c "import json,sys,os; s=json.load(sys.stdin); assert s['state']=='idle', s; assert s['version']==os.environ['MINUTARA_VERSION'], s['version']; print('status ok', s['version'])"
           curl -sf "http://127.0.0.1:8790/api/devices?token=$TOKEN" | python -c "import json,sys; d=json.load(sys.stdin); print('devices', d); assert 'No module named' not in str(d.get('error', ''))"
           curl -sf "http://127.0.0.1:8790/api/config?token=$TOKEN" | python -c "import json,sys; c=json.load(sys.stdin); assert c['platform']=='darwin' and c['app_root'].endswith('Application Support/Minutara'), c['app_root']; print('data in', c['app_root'])"
+          curl -sf "http://127.0.0.1:8790/api/config?token=$TOKEN" | python -c "import json,sys; c=json.load(sys.stdin); sa=c['system_audio']; print('system audio', sa); assert sa['available'], sa"
           kill $PID 2>/dev/null || true
           sleep 2
 

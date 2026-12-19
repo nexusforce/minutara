@@ -185,8 +185,25 @@ def cmd_doctor(args, cfg) -> None:
         from .capture import LOOPBACK, list_input_devices
         d = list_input_devices()
         if not LOOPBACK:
-            return f"{len(d['mics'])} microphone(s); their side of calls: not yet on this system"
+            sa = d.get("system_audio") or {}
+            their = d["loopback"] if sa.get("available") else f"unavailable ({sa.get('reason')})"
+            return f"{len(d['mics'])} microphone(s); their side of calls: {their}"
         return f"{len(d['mics'])} microphone(s); speakers via {d['loopback'] or 'none found'}"
+
+    def system_audio_check():
+        if platform.system() != "Darwin":
+            return "skipped (Mac only; Windows records the speakers)"
+        from .capture import _macos_version, check_system_audio, system_audio
+        ok, info = system_audio()
+        if not ok and _macos_version() < (14, 2):
+            return info   # an older macOS: expected, not a fault
+        if not ok:
+            raise RuntimeError(info)
+        try:
+            return "works: " + check_system_audio()
+        except Exception as e:   # usually the permission, which only the person can give
+            return (f"helper found but couldn't start ({e}); allow Minutara under System "
+                    "Settings → Privacy & Security → Screen & System Audio Recording")
 
     def web_check():
         from .server import WEB_DIR
@@ -249,6 +266,7 @@ def cmd_doctor(args, cfg) -> None:
     step("speech engine (CTranslate2)", ct2_check)
     step("voice detection", vad_check)
     step("recording devices", capture_check)
+    step("their side of calls (system audio)", system_audio_check)
     step("app interface files", web_check)
     step("app window", window_check)
     step("meeting detection", meetings_check)

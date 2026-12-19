@@ -18,14 +18,24 @@ faster than real time. So each channel is written against the clock:
 gaps are filled with silence and anything beyond real time is dropped.
 A 10-second recording is always about 10 seconds long.
 
-Requires: pip install pyaudiowpatch numpy
+On a Mac there is no loopback device. Instead a small helper program,
+minutara-audiotap (build/audiotap/main.swift), records what the Mac plays
+through a Core Audio tap (macOS 14.2 and later) and streams it to us; it
+fills the same right-hand channel.
+
+Requires: pip install pyaudiowpatch numpy (Windows) or sounddevice numpy (Mac)
 """
 
 from __future__ import annotations
 
 import base64
 import io
+import json
+import os
+import platform
 import queue
+import subprocess
+import sys
 import threading
 import time
 import wave
@@ -46,6 +56,9 @@ from .log import get
 log = get("minutara.capture")
 
 TARGET_RATE = 16000   # what Whisper wants; we resample down to this
+SYSTEM_AUDIO = "System audio (all apps)"   # the Mac's "speakers" device
+TAP_HELPER = "minutara-audiotap"
+TAP_MIN_MACOS = (14, 2)
 AHEAD_S = 0.3         # how far a stream may run ahead of the clock (buffering)
 LAG_S = 0.6           # how far behind the clock before silence is filled in
 
@@ -78,14 +91,83 @@ def speaker_label(dev: dict) -> str:
     return str(dev["name"]).replace(" [Loopback]", "").strip()
 
 
+def _macos_version() -> tuple[int, ...]:
+    try:
+        return tuple(int(x) for x in platform.mac_ver()[0].split(".") if x.isdigit())
+    except ValueError:
+        return ()
+
+
+def _tap_helper() -> Path | None:
+    """Where the system-audio helper is: next to the app's code, or MINUTARA_AUDIOTAP."""
+    env = os.environ.get("MINUTARA_AUDIOTAP", "")
+    if env:
+        return Path(env) if Path(env).is_file() else None
+    here = Path(sys.executable).resolve().parent
+    places = [Path(getattr(sys, "_MEIPASS", "") or here), here,
+              here.parent / "Frameworks", here.parent / "Resources",
+              Path(__file__).resolve().parent.parent / "build"]
+    for d in places:
+        f = d / TAP_HELPER
+        if f.is_file() and os.access(f, os.X_OK):
+            return f
+    return None
+
+
+def system_audio() -> tuple[bool, str]:
+    """
+    Whether the Mac can record what it plays (their side of calls), as
+    (True, helper path) or (False, the reason in plain words). Windows uses
+    loopback instead and answers (False, "").
+    """
+    if LOOPBACK:
+        return False, ""
+    if not os.environ.get("MINUTARA_AUDIOTAP"):
+        if sys.platform != "darwin":
+            return False, "recording the other side of calls needs Windows or a Mac"
+        v = _macos_version()
+        if v and v < TAP_MIN_MACOS:
+            return False, (f"recording the other side of calls needs macOS 14.2 or later "
+                           f"(this Mac has {'.'.join(map(str, v))}); only your microphone is recorded")
+    helper = _tap_helper()
+    if helper is None:
+        return False, ("the system audio helper is missing from this copy of Minutara; "
+                       "only your microphone is recorded")
+    return True, str(helper)
+
+
+def check_system_audio(timeout: float = 10.0) -> str:
+    """
+    Run the helper once (`--check`: it sets up the tap, says what it would
+    send, and stops). For `doctor`. Raises with the reason if it can't.
+    """
+    ok, info = system_audio()
+    if not ok:
+        raise RuntimeError(info)
+    r = subprocess.run([info, "--check"], capture_output=True, timeout=timeout)
+    if r.returncode != 0:
+        why = r.stderr.decode("utf-8", "replace").strip() or f"exit {r.returncode}"
+        raise RuntimeError(why)
+    head = json.loads(r.stdout.decode("utf-8", "replace").splitlines()[0])
+    return f"{head['rate']} Hz from {head.get('source') or 'the default output'}"
+
+
+def _system_audio_device() -> dict:
+    ok, info = system_audio()
+    if not ok:
+        raise RuntimeError(info or "recording the other side of calls isn't available here")
+    return {"name": SYSTEM_AUDIO, "tap": info, "index": -1, "hostApi": -1,
+            "defaultSampleRate": 48000.0, "maxInputChannels": 1}
+
+
 def _find_loopback(p: pyaudio.PyAudio, name: str = "") -> dict:
     """
     The capture side of an output device: the one named in Settings → Speakers,
-    else the one matching Windows' current default output.
+    else the one matching Windows' current default output. On a Mac, the
+    system audio tap (everything the Mac plays, whichever output it goes to).
     """
     if not LOOPBACK:
-        raise RuntimeError("recording the other side of calls isn't available on this "
-                           "computer yet; only your microphone is recorded")
+        return _system_audio_device()
     # Loopback devices are exposed as separate INPUT devices whose name
     # contains the output device's name.
     loops = list(p.get_loopback_device_info_generator())
@@ -178,6 +260,12 @@ def list_input_devices() -> dict:
             if name not in mics:
                 mics.append(name)
         speakers = []
+        if not LOOPBACK:
+            ok, info = system_audio()
+            sys_name = SYSTEM_AUDIO if ok else ""
+            return {"mics": mics, "default": default, "loopback": sys_name,
+                    "speakers": [sys_name] if ok else [], "speaker_default": sys_name,
+                    "system_audio": {"available": ok, "reason": "" if ok else info}}
         try:
             for d in p.get_loopback_device_info_generator():
                 if speaker_label(d) not in speakers:
@@ -412,8 +500,111 @@ class _Stream(threading.Thread):
             pass
 
 
+class _TapStream(_Stream):
+    """
+    The Mac's system audio, from the minutara-audiotap helper: it prints one
+    JSON line ({"rate": 48000, "channels": 1, "format": "s16le", ...}) and
+    then streams raw samples, which go through the same clockwork as a device.
+    The helper stops when its stdin closes, so it can't outlive us.
+    """
+
+    HEADER_TIMEOUT_S = 8.0
+
+    def __init__(self, device: dict, label: str, clock: _Clock, out):
+        threading.Thread.__init__(self, daemon=True)
+        self.clock = clock
+        self.out = out
+        self.q = queue.Queue(maxsize=1000)
+        self.written = 0
+        self.stream = None
+        self.errors: list[str] = []
+        self.proc = subprocess.Popen([device["tap"]], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        threading.Thread(target=self._drain_errors, daemon=True).start()
+        try:
+            head = self._header()
+            rate = int(head["rate"])
+            channels = max(1, int(head.get("channels", 1)))
+            if head.get("format", "s16le") != "s16le" or rate <= 0:
+                raise RuntimeError(f"the system audio helper sent an unexpected format: {head}")
+        except Exception:
+            self.close()
+            raise
+        self.source = str(head.get("source") or "")
+        self.convert = _Converter(rate, channels)
+        self.stats = StreamStats(label, str(device["name"]), "Core Audio tap", rate, channels)
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        log.info("system audio: %s Hz from %r", rate, self.source)
+
+    def _drain_errors(self) -> None:
+        for line in iter(self.proc.stderr.readline, b""):
+            text = line.decode("utf-8", "replace").strip()
+            if text:
+                self.errors.append(text)
+                log.warning("system audio helper: %s", text)
+
+    def _header(self) -> dict:
+        got: list[bytes] = []
+        t = threading.Thread(target=lambda: got.append(self.proc.stdout.readline()), daemon=True)
+        t.start()
+        t.join(self.HEADER_TIMEOUT_S)
+        line = got[0] if got else b""
+        if not line.strip():
+            try:
+                self.proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(0.1)   # let the error reader catch up
+            why = self.errors[-1] if self.errors else (
+                "it didn't start in time" if not got else f"it stopped (exit {self.proc.returncode})")
+            raise RuntimeError(f"couldn't record system audio: {why}")
+        return json.loads(line.decode("utf-8", "replace"))
+
+    def _read(self) -> None:
+        carry = b""
+        bpf = 2 * self.convert.channels
+        try:
+            while True:
+                data = self.proc.stdout.read1(65536)
+                if not data:
+                    break
+                data = carry + data
+                n = len(data) - len(data) % bpf
+                carry = data[n:]
+                if n:
+                    self._cb(data[:n], n // bpf, None, 0)
+        except (OSError, ValueError):
+            pass   # closed while reading: we're stopping
+        if self.clock.frozen is None and self.proc.poll() not in (None, 0):
+            why = self.errors[-1] if self.errors else f"exit {self.proc.returncode}"
+            self.stats.error = f"the system audio helper stopped: {why}"
+
+    def begin(self) -> None:
+        self.reader.start()
+        self.start()
+
+    def close(self) -> None:
+        proc = getattr(self, "proc", None)
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            proc.stdin.close()   # the helper stops at end of input
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
 def _open(p, device, label, clock, out, errors: list) -> _Stream | None:
     try:
+        if device.get("tap"):
+            return _TapStream(device, label, clock, out)
         return _Stream(p, device, label, clock, out)
     except Exception as e:
         errors.append(f"{label} ({device.get('name')}): {e}")
@@ -500,6 +691,10 @@ def record(out_path: Path, stop_event: threading.Event | None = None,
             s.join(timeout=10)
             s.stats.elapsed_s = elapsed
             _check(s.stats)
+            if isinstance(s, _TapStream) and elapsed > 5 and s.stats.peak <= 1e-6:
+                log.warning("system audio was silent for the whole recording. If something was "
+                            "playing, allow Minutara under System Settings → Privacy & Security "
+                            "→ Screen & System Audio Recording → System Audio Recording Only.")
     finally:
         for f in files:
             f.close()
@@ -612,6 +807,18 @@ def _verdict(kind: str, st: StreamStats) -> tuple[str, str]:
     if st.sent_s > t * 1.5:
         return "broken", (f"This device sent audio {st.sent_s / t:.0f}× faster than real time, "
                           "which means its driver is misbehaving. Pick a different one.")
+    mac = st.host_api == "Core Audio tap"
+    if kind == "speakers" and mac:
+        if st.sent_s < t * 0.3:
+            return "broken", ("The system audio helper barely sent anything. Try again, "
+                              "and if it keeps happening restart Minutara.")
+        if rms_db < -70:
+            return "quiet", ("Nothing came through. If you heard the chime, macOS hasn't let "
+                             "Minutara record system audio yet: open System Settings → Privacy & "
+                             "Security → Screen & System Audio Recording, turn Minutara on under "
+                             "System Audio Recording Only, then test again. If you didn't hear "
+                             "it, turn the volume up.")
+        return "good", "System audio works: Minutara can hear what your Mac plays."
     if kind == "speakers":
         if st.sent_s < t * 0.3 or rms_db < -70:
             name = st.device.replace(" [Loopback]", "")
@@ -623,6 +830,10 @@ def _verdict(kind: str, st: StreamStats) -> tuple[str, str]:
         return "broken", ("The microphone barely sent any audio. Another app may be holding "
                           "it, or try a different microphone.")
     if rms_db < -70:
+        if sys.platform == "darwin":
+            return "quiet", ("Silence: no sound reached Minutara. Check the mic isn't muted, and "
+                             "that macOS lets Minutara use it (System Settings → Privacy & "
+                             "Security → Microphone).")
         return "quiet", ("Silence: no sound reached Minutara. Check the mic isn't muted, and that "
                          "Windows lets desktop apps use it (Settings → Privacy & security → "
                          "Microphone → Let desktop apps access your microphone).")
@@ -630,5 +841,6 @@ def _verdict(kind: str, st: StreamStats) -> tuple[str, str]:
         return "broken", ("This sounds like static, not speech. The device or its driver "
                           "isn't working with Minutara. Pick a different microphone.")
     if rms_db < -50:
-        return "low", "The mic works but is very quiet. Speak closer, or raise its level in Windows sound settings."
+        where = "System Settings → Sound" if sys.platform == "darwin" else "Windows sound settings"
+        return "low", f"The mic works but is very quiet. Speak closer, or raise its level in {where}."
     return "good", "The microphone works."
