@@ -68,14 +68,14 @@ def check_target(cfg, path: Path) -> None:
         raise BackupError(f"{p.parent} doesn't exist. If it's a cloud drive, is its app running?")
 
 
-_suggested: tuple[float, list] = (0.0, [])
+_suggested: tuple[float, list] | None = None
 
 
 def suggestions() -> list[dict]:
     """Likely backup places on this computer: Google Drive, OneDrive, Dropbox.
     Looked up at most once a minute (a disconnected drive can be slow to check)."""
     global _suggested
-    if time.monotonic() - _suggested[0] < 60:
+    if _suggested is not None and time.monotonic() - _suggested[0] < 60:
         return _suggested[1]
     out = _find_places()
     _suggested = (time.monotonic(), out)
