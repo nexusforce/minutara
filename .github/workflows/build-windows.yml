@@ -356,7 +356,7 @@ jobs:
           if grep -qE "native window unavailable|app window failed" "$DATA/minutara.log"; then echo "the app window didn't open"; exit 1; fi
 
           # The floating recorder appears (without taking focus), and meeting detection runs.
-          python - "$PORT" "$TOKEN" <<'PY'
+          python - "$PORT" "$TOKEN" "$DATA/minutara.log" <<'PY'
           import json, sys, time, urllib.request
           port, token = sys.argv[1], sys.argv[2]
           def api(path, body=None):
@@ -364,14 +364,19 @@ jobs:
                                            data=None if body is None else json.dumps(body).encode(),
                                            headers={"Content-Type": "application/json"})
               return json.load(urllib.request.urlopen(req, timeout=10))
+          t0 = time.time()
           api("/api/widget/preview", {"face": "recording"})
-          for _ in range(40):
-              time.sleep(0.5)
+          shown = drawn = False
+          while time.time() - t0 < 9 and not (shown and drawn):
               w = api("/api/status")["widget"]
-              if w.get("native", {}).get("visible") and w.get("page_mode") == "recording":
-                  break
-          print("floating recorder:", w)
-          assert w.get("native", {}).get("visible") and w.get("page_mode") == "recording", "the floating recorder didn't appear"
+              shown = shown or bool(w.get("native", {}).get("visible"))
+              drawn = drawn or w.get("page_mode") == "recording"
+              print(f"{time.time() - t0:5.1f}s floating recorder:", w, flush=True)
+              time.sleep(0.3)
+          if not (shown and drawn):
+              print("".join(l for l in open(sys.argv[3]).readlines() if "floating" in l or "widget" in l)[-4000:])
+          assert shown, "the floating recorder didn't appear"
+          assert drawn, "the floating recorder appeared but its page didn't draw"
           m = api("/api/status")["meeting"]
           print("meeting detection:", m)
           assert m["enabled"] and not m["error"], "meeting detection isn't working"

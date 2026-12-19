@@ -191,6 +191,23 @@ def _mac_main_in_front() -> bool:
                 and (native.isKeyWindow() or native.isMainWindow()))
 
 
+def _keep_running(win) -> None:
+    """
+    WebKit suspends the page of a window that isn't on screen, and the
+    floating window is hidden most of the time; its page must keep up with
+    the recording, so let it run (macOS 14+: inactiveSchedulingPolicy = none).
+    """
+    try:
+        from webview.platforms.cocoa import BrowserView
+        view = BrowserView.instances[win.uid].webview
+        prefs = view.configuration().preferences()
+        if prefs.respondsToSelector_("setInactiveSchedulingPolicy:"):
+            prefs.setInactiveSchedulingPolicy_(2)   # WKInactiveSchedulingPolicyNone
+            log.info("floating window: page keeps running while hidden")
+    except Exception as e:
+        log.warning("floating window: couldn't keep its page running while hidden: %s", e)
+
+
 def _on_main(fn) -> None:
     """Run fn on the Mac's main thread (AppKit windows may only change there)."""
     from PyObjCTools import AppHelper
@@ -259,6 +276,7 @@ class WidgetUI:
             n.setHidesOnDeactivate_(False)
         except Exception as e:
             log.warning("floating window set-up: %s", e)
+        _keep_running(self.win)
 
     def _moved(self, x, y) -> None:
         if self.visible and self.on_moved:
