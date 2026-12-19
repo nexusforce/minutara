@@ -17,11 +17,11 @@ Something not working? Run `minutara-cli.exe doctor` in the folder: it checks ev
 
 ## Install on a Mac (early version)
 
-Apple Silicon (M1 or later), macOS 13 or newer.
+Apple Silicon (M1 or later), macOS 13 or newer (14.2 or newer to record the other side of calls).
 
 1. Download **Minutara-macos.zip** below and double-click it to unzip.
 2. Drag **Minutara** into **Applications** and open it.
 3. macOS can't check it for malicious software (it isn't notarized yet): click **Done**, then **System Settings → Privacy & Security → Open Anyway**. Once only.
-4. Allow the microphone when the first recording asks.
+4. Allow the microphone, and on macOS 14.2 or later **system audio recording**, when the first recording asks. (Missed it? System Settings → Privacy & Security → Screen & System Audio Recording → turn Minutara on under System Audio Recording Only.)
 
-On the Mac, Minutara records your microphone for now; recording the call's own audio, meeting detection, the floating recorder and in-app updates come next. To update, download the new zip and replace Minutara in Applications. Your data stays in `~/Library/Application Support/Minutara`.
+On macOS 14.2 or later Minutara records both sides of a call: your microphone, and what your Mac plays (any app, speakers or headphones). On macOS 13 to 14.1 it records the microphone only. Meeting detection, the floating recorder and in-app updates come next. To update, download the new zip and replace Minutara in Applications. Your data stays in `~/Library/Application Support/Minutara`.

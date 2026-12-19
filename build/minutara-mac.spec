@@ -21,6 +21,13 @@ SHORT = VERSION.split("-")[0] if VERSION[0].isdigit() else "0.0.0"
 
 datas = [(str(ROOT / "minutara" / "web"), "minutara/web")]
 binaries = []
+# The system-audio helper (their side of calls), built from build/audiotap first:
+#   swiftc -O -target arm64-apple-macos14.2 build/audiotap/main.swift -o build/minutara-audiotap
+TAP = ROOT / "build" / "minutara-audiotap"
+if TAP.exists():
+    binaries.append((str(TAP), "."))
+else:
+    print("minutara-mac.spec: build/minutara-audiotap not built; the app will record the mic only")
 hiddenimports = collect_submodules("minutara") + [
     "qrcode.image.svg", "webview.platforms.cocoa",
     "objc", "Foundation", "AppKit", "WebKit", "Quartz", "Security", "UniformTypeIdentifiers"]
@@ -85,6 +92,9 @@ app = BUNDLE(  # noqa: F821
         "NSMicrophoneUsageDescription":
             "Minutara records your microphone during the meetings you choose to record. "
             "Recordings stay on your Mac.",
+        "NSAudioCaptureUsageDescription":
+            "Minutara records what your Mac plays (the other side of your calls) during the "
+            "meetings you choose to record. Recordings stay on your Mac.",
         "NSHumanReadableCopyright": "Copyright © 2026 Armando Hechavarria (VanDevs). MIT License.",
     },
 )

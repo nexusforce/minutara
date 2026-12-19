@@ -3,6 +3,7 @@ PyAudio adapter, recording your microphone without a loopback device, the
 data folder in Application Support, the Pocket drive under /Volumes,
 updates pointing at the download page, and the window on the Mac."""
 import json
+import os
 import sys
 import threading
 import time
@@ -95,15 +96,18 @@ try:
 except OSError:
     check("adapter: no WASAPI", True)
 
+os.environ.pop("MINUTARA_AUDIOTAP", None)
 d = capture.list_input_devices()
-check("devices: each microphone once, no speakers to pick", d["mics"] == ["MacBook Pro Microphone", "AirPods Pro"]
-      and d["speakers"] == [] and d["default"] == "MacBook Pro Microphone", str(d))
+check("devices: each microphone once", d["mics"] == ["MacBook Pro Microphone", "AirPods Pro"]
+      and d["default"] == "MacBook Pro Microphone", str(d))
 check("devices: chosen microphone found by name", capture._pick_mic(p, "airpods")["name"] == "AirPods Pro")
+check("devices: no system audio without the helper", d["speakers"] == []
+      and d["system_audio"]["available"] is False and d["system_audio"]["reason"], str(d))
 try:
     capture._find_loopback(p)
     check("their side: explained", False)
 except RuntimeError as e:
-    check("their side: explained", "only your microphone is recorded" in str(e))
+    check("their side: explained", "needs Windows or a Mac" in str(e), str(e))
 
 out = TMP / "recordings" / "mac.wav"
 stop = threading.Event()
@@ -115,9 +119,92 @@ with wave.open(str(out)) as w:
 check("record: a 16 kHz stereo WAV like on Windows", rate == 16000 and ch == 2)
 check("record: the length of the recording", 1.2 <= res.duration_s <= 2.2, res.duration_s)
 check("record: your microphone on the left", np.abs(pcm[:, 0]).max() > 3000, int(np.abs(pcm[:, 0]).max()))
-check("record: their side silent for now", np.abs(pcm[:, 1]).max() == 0)
+check("record: their side silent without system audio", np.abs(pcm[:, 1]).max() == 0)
 check("record: the chosen microphone, at its own rate", OPENED[-1].device == 2 and OPENED[-1].rate == 24000)
 check("record: no stream left running", not any(s.active for s in OPENED))
+
+# ---- their side: the system audio helper (a stand-in for the Swift one) ----------------------
+helper = TMP / "minutara-audiotap"
+helper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).parent / "fake_audiotap.py"}" "$@"\n')
+helper.chmod(0o755)
+os.environ["MINUTARA_AUDIOTAP"] = str(helper)
+PROCS = []
+real_popen = capture.subprocess.Popen
+
+
+def spy_popen(*a, **k):
+    proc = real_popen(*a, **k)
+    PROCS.append(proc)
+    return proc
+
+
+capture.subprocess.Popen = spy_popen
+os.environ["FAKE_TAP"] = "tone"
+d = capture.list_input_devices()
+check("system audio: offered as their side", d["speakers"] == ["System audio (all apps)"]
+      and d["loopback"] == "System audio (all apps)" and d["system_audio"] == {"available": True, "reason": ""}, str(d))
+check("system audio: the doctor's check runs the helper", capture.check_system_audio()
+      == "48000 Hz from MacBook Pro Speakers")
+
+out = TMP / "recordings" / "mac-both.wav"
+stop = threading.Event()
+threading.Timer(2.0, stop.set).start()
+res = capture.record(out, stop)
+with wave.open(str(out)) as w:
+    pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2)
+check("both sides: the length of the recording", 1.7 <= res.duration_s <= 2.7, res.duration_s)
+check("both sides: your microphone on the left", np.abs(pcm[:, 0]).max() > 3000)
+right = pcm[:, 1].astype(np.float32) / 32768
+check("both sides: what the Mac plays on the right", np.abs(right).max() > 0.2, float(np.abs(right).max()))
+# 1 kHz at 16 kHz: 2 sign changes every 16 samples, so the resampling kept the pitch.
+zc = np.count_nonzero(np.diff(np.signbit(right[16000 // 4: 16000]))) / (16000 * 0.75)
+check("both sides: resampled from 48 kHz at the right pitch", 0.11 <= zc <= 0.14, zc)
+check("both sides: the helper stopped with the recording", PROCS and all(pr.poll() is not None for pr in PROCS),
+      [pr.poll() for pr in PROCS])
+
+r = capture.test_device("speakers", seconds=1.5)
+check("system audio test: works", r["verdict"] == "good" and r["host_api"] == "Core Audio tap"
+      and r["rate"] == 48000 and "what your Mac plays" in r["message"], str({k: v for k, v in r.items() if k != "audio"}))
+
+os.environ["FAKE_TAP"] = "silent"   # what macOS sends before the permission is given
+r = capture.test_device("speakers", seconds=1.5)
+check("system audio test: silence explains the permission", r["verdict"] == "quiet"
+      and "System Audio Recording Only" in r["message"], r["message"])
+
+os.environ["FAKE_TAP"] = "fail"
+r = capture.test_device("speakers", seconds=1.5)
+check("system audio test: a helper failure is explained", r["ok"] is False and r["verdict"] == "error"
+      and "couldn't create the system audio tap" in r["message"], r["message"])
+try:
+    capture.check_system_audio()
+    check("doctor: a helper failure is reported", False)
+except RuntimeError as e:
+    check("doctor: a helper failure is reported", "couldn't create the system audio tap" in str(e), str(e))
+out = TMP / "recordings" / "mac-fail.wav"
+stop = threading.Event()
+threading.Timer(1.2, stop.set).start()
+res = capture.record(out, stop)
+with wave.open(str(out)) as w:
+    pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2)
+check("helper failure: the microphone is still recorded", np.abs(pcm[:, 0]).max() > 3000
+      and np.abs(pcm[:, 1]).max() == 0 and res.duration_s >= 1.0)
+
+os.environ["FAKE_TAP"] = "hang"
+capture._TapStream.HEADER_TIMEOUT_S = 1.0
+t0 = time.monotonic()
+r = capture.test_device("speakers", seconds=1.0)
+check("a helper that never answers: gives up quickly", r["verdict"] == "error"
+      and "didn't start in time" in r["message"] and time.monotonic() - t0 < 8, r["message"])
+time.sleep(0.5)
+check("no helper left running", all(pr.poll() is not None for pr in PROCS), [pr.poll() for pr in PROCS])
+capture._TapStream.HEADER_TIMEOUT_S = 8.0
+os.environ["FAKE_TAP"] = "tone"
+
+os.environ["MINUTARA_AUDIOTAP"] = str(TMP / "nowhere" / "minutara-audiotap")
+check("a missing helper is explained", capture.system_audio() == (False, (
+    "the system audio helper is missing from this copy of Minutara; only your microphone is recorded")))
+os.environ["MINUTARA_AUDIOTAP"] = str(helper)
+capture.subprocess.Popen = real_popen
 
 # ---- where the Mac app keeps its data -------------------------------------------------------
 # Load everything that touches the network before pretending to be a Mac
@@ -130,7 +217,6 @@ from minutara import config as config_mod, server as srv, updater, usb_ingest, w
 
 home = TMP / "home"
 saved = (getattr(sys, "frozen", None), sys.platform, sys.executable)
-import os  # noqa: E402
 
 os.environ["HOME"] = str(home)
 sys.frozen, sys.platform, sys.executable = True, "darwin", "/Applications/Minutara.app/Contents/MacOS/Minutara"
@@ -189,6 +275,8 @@ c = app.test_client()
 H = {"X-Token": cfg.server_token}
 conf = c.get("/api/config", headers=H).get_json()
 check("api: tells the page it's a Mac", conf["platform"] == "darwin")
+check("api: and that it can record their side", conf["system_audio"] == {"available": True, "reason": ""},
+      str(conf["system_audio"]))
 r = c.post("/api/export/open-folder", headers=H)
 check("open folder: in Finder", r.status_code == 200 and OPENS and OPENS[-1][0] == "open"
       and OPENS[-1][1] == str(cfg.export_dir), str(OPENS))

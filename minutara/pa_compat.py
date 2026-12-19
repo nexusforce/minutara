@@ -6,8 +6,8 @@ On Windows, Minutara records through PyAudioWPatch, which adds Windows'
 "loopback" (recording what the speakers play). That library is Windows-only.
 sounddevice ships its own copy of the same PortAudio engine for the Mac, so
 this small adapter lets capture.py run unchanged there: same device lists,
-same callback streams. The Mac has no loopback device, so for now only your
-microphone is recorded (the other side's channel is silence).
+same callback streams. The Mac has no loopback device: the other side of a
+call comes from the system audio helper instead (capture._TapStream).
 """
 
 from __future__ import annotations

@@ -397,6 +397,16 @@ def _model_cached(cfg: Config) -> bool:
         return False
 
 
+def _system_audio() -> dict:
+    """On a Mac: can Minutara record what the Mac plays, and if not, why not."""
+    try:
+        from .capture import system_audio
+        ok, info = system_audio()
+        return {"available": ok, "reason": "" if ok else info}
+    except Exception as e:   # the audio library itself didn't load
+        return {"available": False, "reason": str(e)}
+
+
 def create_app(cfg: Config) -> tuple[Flask, Recorder]:
     app = Flask(__name__, static_folder=str(WEB_DIR), static_url_path="/static")
     trans = Transcriber(cfg)
@@ -832,6 +842,7 @@ def create_app(cfg: Config) -> tuple[Flask, Recorder]:
             "stt_env_keys": {p: bool(stt.api_key(p, {})) for p in stt.ENV_KEYS},
             "version": VERSION,
             "platform": sys.platform,
+            "system_audio": _system_audio() if sys.platform == "darwin" else None,
             "recordings_dir": str(cfg.recordings_dir),
             "use_pocket_api": cfg.use_pocket_api,
             "push_to_pocket": cfg.push_to_pocket,
